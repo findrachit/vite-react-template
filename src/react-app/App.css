@@ -900,7 +900,14 @@ body {
 }
 
 /* Filters Card */
+.pass-list-section {
+	width: 100%;
+	min-width: 0;
+}
+
 .filters-card {
+	width: 100%;
+	min-width: 0;
 	background: var(--bg-surface);
 	backdrop-filter: blur(12px);
 	border: 1px solid var(--border-subtle);
@@ -910,6 +917,8 @@ body {
 }
 
 .filters-row {
+	width: 100%;
+	min-width: 0;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -947,9 +956,10 @@ body {
 	display: flex;
 	align-items: center;
 	gap: 10px;
+	flex-wrap: nowrap;
 	min-width: 0;
 	max-width: 100%;
-	flex: 1 1 auto;
+	flex: 1 1 360px;
 }
 
 .satellite-filter-group .filter-label {
@@ -961,11 +971,12 @@ body {
 	align-items: center;
 	gap: 4px;
 	overflow-x: auto;
-	-webkit-overflow-scrolling: touch;
+	overflow-y: hidden;
+	touch-action: pan-x pan-y;
 	overscroll-behavior-x: contain;
 	max-width: 100%;
 	min-width: 0;
-	flex: 1 1 auto;
+	flex: 1 1 0%;
 	padding: 3px;
 	scrollbar-width: thin;
 	scrollbar-color: rgba(56, 189, 248, 0.3) transparent;
@@ -1147,9 +1158,10 @@ body {
 	border-color: rgba(255, 255, 255, 0.25);
 }
 
-@media (max-width: 860px) {
+@media (max-width: 1024px) {
 	.satellite-filter-group {
 		width: 100%;
+		flex: 1 1 100%;
 	}
 }
 
@@ -1163,9 +1175,11 @@ body {
 		align-items: flex-start;
 		gap: 8px;
 		width: 100%;
+		flex: 1 1 100%;
 	}
 
 	.satellite-tabs {
+		flex: 0 0 auto;
 		width: 100%;
 	}
 }
