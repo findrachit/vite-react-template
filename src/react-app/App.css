@@ -2156,6 +2156,8 @@ body {
 	border: 1px solid var(--border-subtle);
 	border-radius: 16px;
 	padding: 22px;
+	height: 560px;
+	overflow: hidden;
 	display: flex;
 	flex-direction: column;
 	gap: 16px;
@@ -2167,6 +2169,43 @@ body {
 	align-items: flex-start;
 	justify-content: space-between;
 	gap: 12px;
+	flex-shrink: 0;
+}
+
+.fleet-card-body {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+	padding-right: 6px;
+	margin-right: -6px;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(56, 189, 248, 0.3) transparent;
+}
+
+.fleet-card-body > * {
+	flex-shrink: 0;
+}
+
+.fleet-card-body::-webkit-scrollbar {
+	width: 5px;
+}
+
+.fleet-card-body::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.fleet-card-body::-webkit-scrollbar-thumb {
+	background: rgba(56, 189, 248, 0.25);
+	border-radius: 4px;
+}
+
+.fleet-card-body::-webkit-scrollbar-thumb:hover {
+	background: rgba(56, 189, 248, 0.45);
 }
 
 .fleet-title-row {
@@ -2333,7 +2372,8 @@ body {
 }
 
 .tle-section {
-	margin-top: 4px;
+	margin-top: auto;
+	padding-top: 4px;
 }
 
 .tle-toggle-btn {
