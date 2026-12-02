@@ -433,6 +433,161 @@ function validateTleLines(
 	return { valid: true };
 }
 
+const TLE_CACHE_TTL_SECONDS = 4 * 3600; // 4 hours
+const TLE_STALE_EPOCH_MS = 12 * 3600 * 1000; // 12 hours
+
+/**
+ * Parses the TLE epoch timestamp (UTC milliseconds) from TLE Line 1 columns 19-32 (YYDDD.DDDDDDDD).
+ * Returns null if the epoch cannot be parsed.
+ */
+function parseTleEpochMs(tleLine1?: string): number | null {
+	if (!tleLine1 || tleLine1.length < 32) return null;
+	const epochStr = tleLine1.substring(18, 32).trim();
+	if (!/^\d{5}(\.\d+)?$/.test(epochStr)) return null;
+
+	const yy = parseInt(epochStr.slice(0, 2), 10);
+	const dayOfYear = parseFloat(epochStr.slice(2));
+	if (isNaN(yy) || isNaN(dayOfYear) || dayOfYear < 1 || dayOfYear >= 367) return null;
+
+	const fullYear = yy < 57 ? 2000 + yy : 1900 + yy;
+	return Date.UTC(fullYear, 0, 1) + (dayOfYear - 1) * 86400000;
+}
+
+/**
+ * Returns true if candidate TLE has a strictly newer epoch than current TLE
+ * (or if current TLE has no valid epoch while candidate does).
+ */
+function isNewerTle(candidateLine1: string, currentLine1?: string): boolean {
+	const candEpoch = parseTleEpochMs(candidateLine1);
+	if (candEpoch === null) return false;
+	if (!currentLine1) return true;
+	const currEpoch = parseTleEpochMs(currentLine1);
+	if (currEpoch === null) return true;
+	return candEpoch > currEpoch;
+}
+
+interface LiveTleRecord {
+	noradId: number;
+	name: string;
+	tleLine1: string;
+	tleLine2: string;
+	source: "celestrak-live" | "satnogs-db" | "kv-cache" | "kv-catalog";
+	fetchedAt: string;
+}
+
+async function fetchCelesTrakTleByNorad(noradId: number): Promise<LiveTleRecord | null> {
+	try {
+		const controller = new AbortController();
+		const timeoutId = setTimeout(() => controller.abort(), 4500);
+
+		const upstreamUrl = new URL("https://celestrak.org/NORAD/elements/gp.php");
+		upstreamUrl.searchParams.set("CATNR", noradId.toString());
+		upstreamUrl.searchParams.set("FORMAT", "TLE");
+
+		const res = await fetch(upstreamUrl.toString(), {
+			signal: controller.signal,
+			headers: { "User-Agent": "AstroPass/1.0" },
+		});
+		clearTimeout(timeoutId);
+
+		if (res.ok) {
+			const text = await res.text();
+			const lines = text
+				.split("\n")
+				.map((l) => l.trim())
+				.filter(Boolean);
+			if (lines.length >= 3 && lines[1].startsWith("1 ") && lines[2].startsWith("2 ")) {
+				return {
+					noradId,
+					name: lines[0],
+					tleLine1: lines[1],
+					tleLine2: lines[2],
+					source: "celestrak-live",
+					fetchedAt: new Date().toISOString(),
+				};
+			}
+		}
+	} catch {
+		// Network or timeout failure
+	}
+	return null;
+}
+
+/**
+ * Resolves the freshest available TLE for a NORAD ID using CelesTrak GP as primary,
+ * SatNOGS DB (Space-Track mirror) as secondary/cross-check, and 4h KV caching.
+ */
+async function fetchBestLiveTle(
+	noradId: number,
+	env?: Env,
+	options?: { forceRefresh?: boolean }
+): Promise<LiveTleRecord | null> {
+	const forceRefresh = options?.forceRefresh === true;
+	let cachedTle: LiveTleRecord | null = null;
+
+	if (env?.SATELLITES_KV) {
+		try {
+			const cached = (await env.SATELLITES_KV.get(`tle:${noradId}`, "json")) as LiveTleRecord | null;
+			if (cached && cached.tleLine1 && cached.tleLine2) {
+				cachedTle = cached;
+				if (!forceRefresh) {
+					const fetchedMs = cached.fetchedAt ? Date.parse(cached.fetchedAt) : 0;
+					if (fetchedMs > 0 && Date.now() - fetchedMs < TLE_CACHE_TTL_SECONDS * 1000) {
+						return { ...cached, source: "kv-cache" };
+					}
+				}
+			}
+		} catch {
+			// ignore KV error
+		}
+	}
+
+	let best: LiveTleRecord | null = await fetchCelesTrakTleByNorad(noradId);
+	const bestEpoch = best ? parseTleEpochMs(best.tleLine1) : null;
+	const needsSatNogsCheck =
+		!best || bestEpoch === null || Date.now() - bestEpoch > TLE_STALE_EPOCH_MS;
+
+	if (needsSatNogsCheck && env) {
+		try {
+			const satnogsTle = await fetchSatNOGSTle(noradId, env);
+			if (satnogsTle?.tle1 && satnogsTle?.tle2) {
+				const satnogsRecord: LiveTleRecord = {
+					noradId,
+					name: satnogsTle.tle0 ? satnogsTle.tle0.replace(/^0\s+/, "") : `Satellite ${noradId}`,
+					tleLine1: satnogsTle.tle1,
+					tleLine2: satnogsTle.tle2,
+					source: "satnogs-db",
+					fetchedAt: new Date().toISOString(),
+				};
+				if (!best || isNewerTle(satnogsRecord.tleLine1, best.tleLine1)) {
+					best = satnogsRecord;
+				}
+			}
+		} catch (err) {
+			console.warn("SatNOGS TLE query fallback error:", err);
+		}
+	}
+
+	if (best) {
+		if (env?.SATELLITES_KV) {
+			try {
+				await env.SATELLITES_KV.put(`tle:${noradId}`, JSON.stringify(best), {
+					expirationTtl: TLE_CACHE_TTL_SECONDS,
+				});
+			} catch {
+				// ignore KV write error
+			}
+		}
+		return best;
+	}
+
+	if (cachedTle) {
+		return { ...cachedTle, source: "kv-cache" };
+	}
+
+	return null;
+}
+
 /**
  * Sanitizes and validates satellite mutation payloads against schema rules.
  * Prevents mass assignment (BOPA) and verifies immutability of default satellites (BOLA).
@@ -753,10 +908,42 @@ app.post("/api/auth/verify", async (c) => {
 	});
 });
 
-// Get configured satellites list from KV (public read-only)
+// Get configured satellites list from KV (public read-only), refreshing stale TLEs from live sources
 app.get("/api/satellites", async (c) => {
+	const forceRefresh = c.req.query("refresh") === "1" || c.req.query("refresh") === "true";
 	const sats = await getSatellitesFleet(c.env);
-	return c.json(sats);
+
+	let fleetUpdated = false;
+	const refreshedSats = await Promise.all(
+		sats.map(async (sat) => {
+			// Skip deep-space placeholder TLEs with zero mean motion (e.g. JWST)
+			const meanMotion = parseFloat(sat.tleLine2?.substring(52, 63) || "0");
+			if (!meanMotion || meanMotion <= 0) {
+				return sat;
+			}
+
+			const live = await fetchBestLiveTle(sat.noradId, c.env, { forceRefresh });
+			if (live && isNewerTle(live.tleLine1, sat.tleLine1)) {
+				fleetUpdated = true;
+				return {
+					...sat,
+					tleLine1: live.tleLine1,
+					tleLine2: live.tleLine2,
+				};
+			}
+			return sat;
+		})
+	);
+
+	if (fleetUpdated && c.env.SATELLITES_KV) {
+		c.executionCtx.waitUntil(
+			c.env.SATELLITES_KV.put(SATELLITES_KV_KEY, JSON.stringify(refreshedSats)).catch((err) => {
+				console.warn("Failed to persist refreshed fleet TLEs to KV:", err);
+			})
+		);
+	}
+
+	return c.json(refreshedSats);
 });
 
 // Add or update satellite in KV (access-controlled)
@@ -910,9 +1097,10 @@ app.post("/api/satellites/reset", async (c) => {
 	}
 });
 
-// Fetch fresh TLE from CelesTrak with fallback to KV cache & catalog
+// Fetch fresh TLE from CelesTrak / SatNOGS DB with fallback to KV cache & catalog
 app.get("/api/tle/:noradId", async (c) => {
 	const noradParam = c.req.param("noradId");
+	const forceRefresh = c.req.query("refresh") === "1" || c.req.query("refresh") === "true";
 
 	// VULN-05: Strict numeric validation
 	if (!noradParam || !/^\d{1,7}$/.test(noradParam)) {
@@ -923,65 +1111,12 @@ app.get("/api/tle/:noradId", async (c) => {
 		return c.json({ error: "NORAD ID out of valid range" }, 400);
 	}
 
-	try {
-		const controller = new AbortController();
-		const timeoutId = setTimeout(() => controller.abort(), 4000);
-
-		const upstreamUrl = new URL("https://celestrak.org/NORAD/elements/gp.php");
-		upstreamUrl.searchParams.set("CATNR", noradId.toString());
-		upstreamUrl.searchParams.set("FORMAT", "TLE");
-
-		const res = await fetch(upstreamUrl.toString(), {
-			signal: controller.signal,
-			headers: { "User-Agent": "AstroPass/1.0" },
-		});
-		clearTimeout(timeoutId);
-
-		if (res.ok) {
-			const text = await res.text();
-			const lines = text
-				.split("\n")
-				.map((l) => l.trim())
-				.filter(Boolean);
-			if (lines.length >= 3 && lines[1].startsWith("1 ") && lines[2].startsWith("2 ")) {
-				const freshTle = {
-					noradId,
-					name: lines[0],
-					tleLine1: lines[1],
-					tleLine2: lines[2],
-					source: "celestrak-live",
-					fetchedAt: new Date().toISOString(),
-				};
-
-				// Cache live TLE in KV for 24 hours under sanitized numeric key
-				if (c.env.SATELLITES_KV) {
-					c.executionCtx.waitUntil(
-						c.env.SATELLITES_KV.put(`tle:${noradId}`, JSON.stringify(freshTle), {
-							expirationTtl: 86400,
-						})
-					);
-				}
-
-				return c.json(freshTle);
-			}
-		}
-	} catch {
-		// Network or timeout failure, fall back to cached data
+	const liveTle = await fetchBestLiveTle(noradId, c.env, { forceRefresh });
+	if (liveTle) {
+		return c.json(liveTle);
 	}
 
-	// Try KV TLE cache with sanitized key
-	if (c.env.SATELLITES_KV) {
-		try {
-			const cached = await c.env.SATELLITES_KV.get(`tle:${noradId}`, "json");
-			if (cached) {
-				return c.json({ ...(cached as object), source: "kv-cache" });
-			}
-		} catch {
-			// ignore KV error
-		}
-	}
-
-	// Try fleet catalog in KV or default
+	// Fallback to fleet catalog in KV or default
 	const fleet = await getSatellitesFleet(c.env);
 	const localSat = fleet.find((s) => s.noradId === noradId);
 
@@ -994,31 +1129,6 @@ app.get("/api/tle/:noradId", async (c) => {
 			source: "kv-catalog",
 			fetchedAt: new Date().toISOString(),
 		});
-	}
-
-	// Try SatNOGS DB for live TLE fallback
-	try {
-		const satnogsTle = await fetchSatNOGSTle(noradId, c.env);
-		if (satnogsTle?.tle1 && satnogsTle?.tle2) {
-			const freshTle = {
-				noradId,
-				name: satnogsTle.tle0 ? satnogsTle.tle0.replace(/^0\s+/, "") : `Satellite ${noradId}`,
-				tleLine1: satnogsTle.tle1,
-				tleLine2: satnogsTle.tle2,
-				source: "satnogs-db",
-				fetchedAt: new Date().toISOString(),
-			};
-			if (c.env.SATELLITES_KV) {
-				c.executionCtx.waitUntil(
-					c.env.SATELLITES_KV.put(`tle:${noradId}`, JSON.stringify(freshTle), {
-						expirationTtl: 86400,
-					})
-				);
-			}
-			return c.json(freshTle);
-		}
-	} catch (err) {
-		console.warn("SatNOGS TLE query fallback error:", err);
 	}
 
 	return c.json({ error: "Satellite TLE not found" }, 404);
@@ -1106,14 +1216,55 @@ app.get("/api/lookup/search", async (c) => {
 		return false;
 	};
 
-	// 2. Check curated prominent satellites (instant match)
+	const upsertResult = (entry: {
+		noradId: number;
+		name: string;
+		displayName: string;
+		tleLine1: string;
+		tleLine2: string;
+		category?: string;
+		frequency?: string;
+		transmissions?: SatelliteRecord["transmissions"];
+		color?: string;
+		source: "catalog" | "celestrak" | "tle-api" | "satnogs";
+	}) => {
+		const existing = resultsMap.get(entry.noradId);
+		if (!existing) {
+			resultsMap.set(entry.noradId, entry);
+			return;
+		}
+		const incomingEpoch = parseTleEpochMs(entry.tleLine1);
+		const existingEpoch = parseTleEpochMs(existing.tleLine1);
+		const shouldUpdateTle =
+			isNewerTle(entry.tleLine1, existing.tleLine1) ||
+			(existing.source === "catalog" &&
+				entry.source !== "catalog" &&
+				incomingEpoch !== null &&
+				existingEpoch !== null &&
+				incomingEpoch >= existingEpoch);
+		if (shouldUpdateTle) {
+			existing.tleLine1 = entry.tleLine1;
+			existing.tleLine2 = entry.tleLine2;
+			if (existing.source === "catalog") {
+				existing.source = entry.source;
+			}
+		}
+		if (!existing.category && entry.category) existing.category = entry.category;
+		if (!existing.frequency && entry.frequency) existing.frequency = entry.frequency;
+		if ((!existing.transmissions || existing.transmissions.length === 0) && entry.transmissions) {
+			existing.transmissions = entry.transmissions;
+		}
+		if (!existing.color && entry.color) existing.color = entry.color;
+	};
+
+	// 2. Check curated prominent satellites (instant metadata match; live TLEs merged below)
 	for (const cur of CURATED_SATELLITES) {
 		if (
 			matchesQuery(cur.name, cur.aliases) ||
 			matchesQuery(cur.displayName, cur.aliases) ||
 			cur.noradId.toString() === query
 		) {
-			resultsMap.set(cur.noradId, {
+			upsertResult({
 				noradId: cur.noradId,
 				name: cur.name,
 				displayName: cur.displayName,
@@ -1137,29 +1288,83 @@ app.get("/api/lookup/search", async (c) => {
 				matchesQuery(s.displayName) ||
 				s.noradId.toString() === query
 			) {
-				if (!resultsMap.has(s.noradId)) {
-					resultsMap.set(s.noradId, {
-						noradId: s.noradId,
-						name: s.name,
-						displayName: s.displayName || s.name,
-						tleLine1: s.tleLine1,
-						tleLine2: s.tleLine2,
-						category: s.category,
-						frequency: s.frequency,
-						transmissions: s.transmissions,
-						color: s.color,
-						source: "catalog",
-					});
-				}
+				upsertResult({
+					noradId: s.noradId,
+					name: s.name,
+					displayName: s.displayName || s.name,
+					tleLine1: s.tleLine1,
+					tleLine2: s.tleLine2,
+					category: s.category,
+					frequency: s.frequency,
+					transmissions: s.transmissions,
+					color: s.color,
+					source: "catalog",
+				});
 			}
 		}
 	} catch (err) {
 		console.warn("Error querying local fleet for search:", err);
 	}
 
-	// 4. Query fast REST TLE API (substring search across all tracked orbital objects)
-	await Promise.allSettled(
-		queriesToTry.map(async (searchTerm) => {
+	// 4. Query authoritative CelesTrak GP catalog and TLE REST API concurrently, keeping freshest epoch
+	await Promise.allSettled([
+		...queriesToTry.map(async (q) => {
+			const controller = new AbortController();
+			const timeoutId = setTimeout(() => controller.abort(), 4500);
+
+			try {
+				const upstreamUrl = new URL("https://celestrak.org/NORAD/elements/gp.php");
+				upstreamUrl.searchParams.set("NAME", q);
+				upstreamUrl.searchParams.set("FORMAT", "TLE");
+
+				const res = await fetch(upstreamUrl.toString(), {
+					signal: controller.signal,
+					headers: { "User-Agent": "AstroPass/1.0" },
+				});
+
+				if (res.ok) {
+					const text = await res.text();
+					const lines = text
+						.split("\n")
+						.map((l) => l.trim())
+						.filter(Boolean);
+
+					let addedCount = 0;
+					for (let i = 0; i < lines.length - 1; i++) {
+						if (lines[i].startsWith("1 ") && lines[i + 1]?.startsWith("2 ") && i > 0) {
+							const satName = lines[i - 1].trim();
+							const tleLine1 = lines[i].trim();
+							const tleLine2 = lines[i + 1].trim();
+							const noradId = parseInt(tleLine1.substring(2, 7).trim(), 10);
+
+							if (!isNaN(noradId)) {
+								const curated = CURATED_SATELLITES.find((c) => c.noradId === noradId);
+								upsertResult({
+									noradId,
+									name: satName,
+									displayName: curated?.displayName || satName,
+									category: curated?.category,
+									frequency: curated?.frequency,
+									transmissions: curated?.transmissions,
+									color: curated?.color,
+									tleLine1,
+									tleLine2,
+									source: "celestrak",
+								});
+								addedCount++;
+							}
+							i += 1;
+						}
+						if (addedCount >= 30) break;
+					}
+				}
+			} catch (e) {
+				console.warn("CelesTrak name search error:", q, e);
+			} finally {
+				clearTimeout(timeoutId);
+			}
+		}),
+		...queriesToTry.map(async (searchTerm) => {
 			try {
 				const controller = new AbortController();
 				const timeoutId = setTimeout(() => controller.abort(), 4000);
@@ -1190,23 +1395,20 @@ app.get("/api/lookup/search", async (c) => {
 					if (Array.isArray(data.member)) {
 						for (const item of data.member) {
 							if (item.satelliteId && item.name && item.line1 && item.line2) {
-								if (!resultsMap.has(item.satelliteId)) {
-									// Enrich with curated metadata if available
-									const curated = CURATED_SATELLITES.find((c) => c.noradId === item.satelliteId);
+								const curated = CURATED_SATELLITES.find((c) => c.noradId === item.satelliteId);
 
-									resultsMap.set(item.satelliteId, {
-										noradId: item.satelliteId,
-										name: item.name.trim(),
-										displayName: curated?.displayName || item.name.trim(),
-										category: curated?.category,
-										frequency: curated?.frequency,
-										transmissions: curated?.transmissions,
-										color: curated?.color,
-										tleLine1: item.line1.trim(),
-										tleLine2: item.line2.trim(),
-										source: "tle-api",
-									});
-								}
+								upsertResult({
+									noradId: item.satelliteId,
+									name: item.name.trim(),
+									displayName: curated?.displayName || item.name.trim(),
+									category: curated?.category,
+									frequency: curated?.frequency,
+									transmissions: curated?.transmissions,
+									color: curated?.color,
+									tleLine1: item.line1.trim(),
+									tleLine2: item.line2.trim(),
+									source: "tle-api",
+								});
 							}
 						}
 					}
@@ -1214,130 +1416,53 @@ app.get("/api/lookup/search", async (c) => {
 			} catch (err) {
 				console.warn("TLE API search error for term:", searchTerm, err);
 			}
-		})
-	);
+		}),
+	]);
 
-	// 5. Fallback to CelesTrak if TLE API didn't return matches
-	if (resultsMap.size === 0) {
-		for (const q of queriesToTry) {
-			if (resultsMap.size >= 25) break;
-
-			const controller = new AbortController();
-			const timeoutId = setTimeout(() => controller.abort(), 4500);
-
-			try {
-				const upstreamUrl = new URL("https://celestrak.org/NORAD/elements/gp.php");
-				upstreamUrl.searchParams.set("NAME", q);
-				upstreamUrl.searchParams.set("FORMAT", "TLE");
-
-				const res = await fetch(upstreamUrl.toString(), {
-					signal: controller.signal,
-					headers: { "User-Agent": "AstroPass/1.0" },
-				});
-
-				if (res.ok) {
-					const text = await res.text();
-					const lines = text
-						.split("\n")
-						.map((l) => l.trim())
-						.filter(Boolean);
-
-					for (let i = 0; i < lines.length - 1; i++) {
-						if (lines[i].startsWith("1 ") && lines[i + 1]?.startsWith("2 ") && i > 0) {
-							const satName = lines[i - 1].trim();
-							const tleLine1 = lines[i].trim();
-							const tleLine2 = lines[i + 1].trim();
-							const noradId = parseInt(tleLine1.substring(2, 7).trim(), 10);
-
-							if (!isNaN(noradId) && !resultsMap.has(noradId)) {
-								const curated = CURATED_SATELLITES.find((c) => c.noradId === noradId);
-								resultsMap.set(noradId, {
-									noradId,
-									name: satName,
-									displayName: curated?.displayName || satName,
-									category: curated?.category,
-									frequency: curated?.frequency,
-									transmissions: curated?.transmissions,
-									color: curated?.color,
-									tleLine1,
-									tleLine2,
-									source: "celestrak",
-								});
-							}
-							i += 1;
-						}
-						if (resultsMap.size >= 30) break;
-					}
-				}
-			} catch (e) {
-				console.warn("CelesTrak name search fallback timeout/error:", q, e);
-			} finally {
-				clearTimeout(timeoutId);
-			}
-		}
-	}
-
-	// 6. If query is purely numeric (NORAD ID), query SatNOGS DB and CelesTrak
-	if (/^\d{1,7}$/.test(query) && resultsMap.size === 0) {
+	// 5. If query is purely numeric (NORAD ID), query CelesTrak GP and SatNOGS DB
+	if (/^\d{1,7}$/.test(query)) {
 		const noradId = parseInt(query, 10);
-		try {
-			const satnogs = await fetchComprehensiveSatNOGSInfo(noradId, c.env);
-			if (satnogs && satnogs.tleLine1 && satnogs.tleLine2) {
-				resultsMap.set(noradId, {
-					noradId,
-					name: satnogs.name,
-					displayName: satnogs.displayName,
-					category: satnogs.operator || "SatNOGS Tracked Asset",
-					frequency: satnogs.frequency,
-					transmissions: satnogs.transmissions,
-					color: "#38bdf8",
-					tleLine1: satnogs.tleLine1,
-					tleLine2: satnogs.tleLine2,
-					source: "satnogs",
-				});
-			}
-		} catch {
-			// ignore SatNOGS query failure
-		}
-
-		if (!resultsMap.has(noradId)) {
-			try {
-				const controller = new AbortController();
-				const timeoutId = setTimeout(() => controller.abort(), 4000);
-				const catRes = await fetch(
-					`https://celestrak.org/NORAD/elements/gp.php?CATNR=${query}&FORMAT=TLE`,
-					{
-						signal: controller.signal,
-						headers: { "User-Agent": "AstroPass/1.0" },
-					}
-				);
-				clearTimeout(timeoutId);
-				if (catRes.ok) {
-					const text = await catRes.text();
-					const lines = text
-						.split("\n")
-						.map((l) => l.trim())
-						.filter(Boolean);
-					if (lines.length >= 3 && lines[1].startsWith("1 ") && lines[2].startsWith("2 ")) {
-						const curated = CURATED_SATELLITES.find((c) => c.noradId === noradId);
-						resultsMap.set(noradId, {
+		await Promise.allSettled([
+			(async () => {
+				const live = await fetchCelesTrakTleByNorad(noradId);
+				if (live) {
+					const curated = CURATED_SATELLITES.find((c) => c.noradId === noradId);
+					upsertResult({
+						noradId,
+						name: live.name,
+						displayName: curated?.displayName || live.name,
+						category: curated?.category,
+						frequency: curated?.frequency,
+						transmissions: curated?.transmissions,
+						color: curated?.color,
+						tleLine1: live.tleLine1,
+						tleLine2: live.tleLine2,
+						source: "celestrak",
+					});
+				}
+			})(),
+			(async () => {
+				try {
+					const satnogs = await fetchComprehensiveSatNOGSInfo(noradId, c.env);
+					if (satnogs && satnogs.tleLine1 && satnogs.tleLine2) {
+						upsertResult({
 							noradId,
-							name: lines[0],
-							displayName: curated?.displayName || lines[0],
-							category: curated?.category,
-							frequency: curated?.frequency,
-							transmissions: curated?.transmissions,
-							color: curated?.color,
-							tleLine1: lines[1],
-							tleLine2: lines[2],
-							source: "celestrak",
+							name: satnogs.name,
+							displayName: satnogs.displayName,
+							category: satnogs.operator || "SatNOGS Tracked Asset",
+							frequency: satnogs.frequency,
+							transmissions: satnogs.transmissions,
+							color: "#38bdf8",
+							tleLine1: satnogs.tleLine1,
+							tleLine2: satnogs.tleLine2,
+							source: "satnogs",
 						});
 					}
+				} catch {
+					// ignore SatNOGS query failure
 				}
-			} catch {
-				// ignore
-			}
-		}
+			})(),
+		]);
 	}
 
 	// Sort results: Put active satellites with rich metadata or shorter names first
@@ -1350,7 +1475,7 @@ app.get("/api/lookup/search", async (c) => {
 		})
 		.slice(0, 35);
 
-	// 7. Concurrently enrich top search results with SatNOGS DB transmitters, operator, and radio specs
+	// 6. Concurrently enrich top search results with SatNOGS DB transmitters, operator, and freshest TLE
 	const topToEnrich = results.slice(0, 12);
 	await Promise.allSettled(
 		topToEnrich.map(async (r) => {
@@ -1367,8 +1492,21 @@ app.get("/api/lookup/search", async (c) => {
 					if (satnogs.operator && (!r.category || r.category === "Tracked Asset")) {
 						r.category = satnogs.operator;
 					}
+					if (satnogs.tleLine1 && satnogs.tleLine2 && isNewerTle(satnogs.tleLine1, r.tleLine1)) {
+						r.tleLine1 = satnogs.tleLine1;
+						r.tleLine2 = satnogs.tleLine2;
+					}
 					// Attribution: SatNOGS DB provides authoritative radio telemetry and transmitters
 					r.source = "satnogs";
+				}
+				// Ensure catalog-matched items also get live CelesTrak TLE if still stale
+				const rEpoch = parseTleEpochMs(r.tleLine1);
+				if (rEpoch === null || Date.now() - rEpoch > TLE_STALE_EPOCH_MS) {
+					const fresh = await fetchBestLiveTle(r.noradId, c.env);
+					if (fresh && isNewerTle(fresh.tleLine1, r.tleLine1)) {
+						r.tleLine1 = fresh.tleLine1;
+						r.tleLine2 = fresh.tleLine2;
+					}
 				}
 			} catch {
 				// ignore
@@ -1422,13 +1560,17 @@ app.get("/api/lookup/:noradId", async (c) => {
 				.map((l) => l.trim())
 				.filter(Boolean);
 			if (lines.length >= 3 && lines[1].startsWith("1 ") && lines[2].startsWith("2 ")) {
+				const useSatnogsTle =
+					satnogsData?.tleLine1 &&
+					satnogsData?.tleLine2 &&
+					isNewerTle(satnogsData.tleLine1, lines[1]);
 				return c.json({
 					noradId,
 					name: lines[0],
 					displayName: satnogsData?.displayName || lines[0],
-					tleLine1: lines[1],
-					tleLine2: lines[2],
-					source: "celestrak",
+					tleLine1: useSatnogsTle ? satnogsData.tleLine1 : lines[1],
+					tleLine2: useSatnogsTle ? satnogsData.tleLine2 : lines[2],
+					source: useSatnogsTle ? "satnogs" : "celestrak",
 					satnogs: satnogsData || undefined,
 					frequency: satnogsData?.frequency,
 					transmissions: satnogsData?.transmissions,
@@ -1628,7 +1770,7 @@ app.post("/api/satnogs/token", async (c) => {
 		return c.json({ error: "Token must be a non-empty string between 16 and 128 characters." }, 400);
 	}
 
-	if (!/^[a-zA-Z0-9_\-]+$/.test(rawToken)) {
+	if (!/^[a-zA-Z0-9_-]+$/.test(rawToken)) {
 		return c.json({ error: "Token contains invalid characters." }, 400);
 	}
 

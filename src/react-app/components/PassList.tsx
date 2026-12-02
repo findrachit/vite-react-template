@@ -202,6 +202,17 @@ export const PassList: React.FC<PassListProps> = ({
 		});
 	};
 
+	const formatExactTime = (date: Date) => {
+		if (timeMode === "utc") {
+			return `${date.toUTCString().slice(17, 25)} UTC`;
+		}
+		return date.toLocaleTimeString([], {
+			hour: "2-digit",
+			minute: "2-digit",
+			second: "2-digit",
+		});
+	};
+
 	const resetFilters = () => {
 		setSelectedSatelliteId("all");
 		setMinElevationFilter(DEFAULT_MIN_ELEVATION);
@@ -586,7 +597,7 @@ export const PassList: React.FC<PassListProps> = ({
 											<div className="time-col">
 												<div className="time-segment">
 													<span className="t-label">AOS (Rise)</span>
-													<span className="t-val">{formatTime(pass.startTime)}</span>
+													<span className="t-val" title={formatExactTime(pass.startTime)}>{formatTime(pass.startTime)}</span>
 													<span className="t-sub">{pass.startDirection} ({pass.startAzimuth}°)</span>
 												</div>
 												<div className="timeline-arrow">
@@ -594,7 +605,7 @@ export const PassList: React.FC<PassListProps> = ({
 												</div>
 												<div className="time-segment peak-highlight">
 													<span className="t-label">MAX CULMINATION</span>
-													<span className="t-val highlight-cyan">{formatTime(pass.peakTime)}</span>
+													<span className="t-val highlight-cyan" title={formatExactTime(pass.peakTime)}>{formatTime(pass.peakTime)}</span>
 													<span className="t-sub">{pass.peakDirection} ({pass.peakAzimuth}°)</span>
 												</div>
 												<div className="timeline-arrow">
@@ -602,7 +613,7 @@ export const PassList: React.FC<PassListProps> = ({
 												</div>
 												<div className="time-segment">
 													<span className="t-label">LOS (Set)</span>
-													<span className="t-val">{formatTime(pass.endTime)}</span>
+													<span className="t-val" title={formatExactTime(pass.endTime)}>{formatTime(pass.endTime)}</span>
 													<span className="t-sub">{pass.endDirection} ({pass.endAzimuth}°)</span>
 												</div>
 											</div>
