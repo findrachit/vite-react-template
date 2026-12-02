@@ -197,13 +197,15 @@ export const Header: React.FC<HeaderProps> = ({
 					>
 						<RefreshCw size={16} />
 					</button>
-					<button
-						className="btn-accent"
-						onClick={onOpenAddSatelliteModal}
-					>
-						<Plus size={16} />
-						<span>Track Satellite</span>
-					</button>
+					{isAuthorized && (
+						<button
+							className="btn-accent"
+							onClick={onOpenAddSatelliteModal}
+						>
+							<Plus size={16} />
+							<span>Track Satellite</span>
+						</button>
+					)}
 				</div>
 			</div>
 		</header>
