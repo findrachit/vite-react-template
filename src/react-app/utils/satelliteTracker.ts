@@ -54,6 +54,34 @@ export function getJulianDate(date: Date): number {
 	return date.getTime() / 86400000 + 2440587.5;
 }
 
+/**
+ * Parses the TLE epoch timestamp (UTC milliseconds) from TLE Line 1 columns 19-32.
+ */
+export function parseTleEpochMs(tleLine1?: string): number | null {
+	if (!tleLine1 || tleLine1.length < 32) return null;
+	const epochStr = tleLine1.substring(18, 32).trim();
+	if (!/^\d{5}(\.\d+)?$/.test(epochStr)) return null;
+
+	const yy = parseInt(epochStr.slice(0, 2), 10);
+	const dayOfYear = parseFloat(epochStr.slice(2));
+	if (isNaN(yy) || isNaN(dayOfYear) || dayOfYear < 1 || dayOfYear >= 367) return null;
+
+	const fullYear = yy < 57 ? 2000 + yy : 1900 + yy;
+	return Date.UTC(fullYear, 0, 1) + (dayOfYear - 1) * 86400000;
+}
+
+/**
+ * Returns true if candidate TLE has a strictly newer epoch than current TLE.
+ */
+export function isNewerTle(candidateLine1: string, currentLine1?: string): boolean {
+	const candEpoch = parseTleEpochMs(candidateLine1);
+	if (candEpoch === null) return false;
+	if (!currentLine1) return true;
+	const currEpoch = parseTleEpochMs(currentLine1);
+	if (currEpoch === null) return true;
+	return candEpoch > currEpoch;
+}
+
 export function getSunEci(date: Date): { x: number; y: number; z: number } {
 	const jd = getJulianDate(date);
 	const tut1 = (jd - 2451545.0) / 36525.0;
@@ -217,6 +245,103 @@ export function calculateLiveTelemetry(
 	}
 }
 
+interface LookEval {
+	timeMs: number;
+	elevationDeg: number;
+	azimuthDeg: number;
+	rangeKm: number;
+	position: sat.EciVec3<number>;
+}
+
+function evaluateLookAt(
+	satrec: sat.SatRec,
+	obsGd: sat.GeodeticLocation,
+	timeMs: number
+): LookEval | null {
+	const date = new Date(timeMs);
+	const posVel = sat.propagate(satrec, date);
+	if (!posVel || !posVel.position || typeof posVel.position === "boolean") {
+		return null;
+	}
+	const gmst = sat.gstime(date);
+	const posEcf = sat.eciToEcf(posVel.position, gmst);
+	const look = sat.ecfToLookAngles(obsGd, posEcf);
+	return {
+		timeMs,
+		elevationDeg: rad2deg(look.elevation),
+		azimuthDeg: rad2deg(look.azimuth),
+		rangeKm: look.rangeSat,
+		position: posVel.position,
+	};
+}
+
+/**
+ * Refines a 0° horizon crossing (AOS or LOS) to ~1 second precision using binary search.
+ */
+function refineHorizonCrossing(
+	satrec: sat.SatRec,
+	obsGd: sat.GeodeticLocation,
+	tBelowMs: number,
+	tAboveMs: number
+): LookEval | null {
+	let lo = tBelowMs;
+	let hi = tAboveMs;
+
+	for (let i = 0; i < 10; i++) {
+		const mid = (lo + hi) / 2;
+		const evalMid = evaluateLookAt(satrec, obsGd, mid);
+		if (!evalMid) break;
+		if (evalMid.elevationDeg > 0) {
+			hi = mid;
+		} else {
+			lo = mid;
+		}
+	}
+
+	const crossingMs = Math.round(((lo + hi) / 2) / 1000) * 1000;
+	return evaluateLookAt(satrec, obsGd, crossingMs) || evaluateLookAt(satrec, obsGd, tAboveMs);
+}
+
+/**
+ * Refines peak elevation and culmination time to ~1 second precision using golden-section search.
+ */
+function refinePeakElevation(
+	satrec: sat.SatRec,
+	obsGd: sat.GeodeticLocation,
+	tLowMs: number,
+	tHighMs: number
+): LookEval | null {
+	let a = tLowMs;
+	let b = tHighMs;
+	const invPhi = (Math.sqrt(5) - 1) / 2;
+
+	let c = b - invPhi * (b - a);
+	let d = a + invPhi * (b - a);
+	let evalC = evaluateLookAt(satrec, obsGd, c);
+	let evalD = evaluateLookAt(satrec, obsGd, d);
+
+	for (let i = 0; i < 14 && b - a > 1000; i++) {
+		const elC = evalC ? evalC.elevationDeg : -90;
+		const elD = evalD ? evalD.elevationDeg : -90;
+		if (elC < elD) {
+			a = c;
+			c = d;
+			evalC = evalD;
+			d = a + invPhi * (b - a);
+			evalD = evaluateLookAt(satrec, obsGd, d);
+		} else {
+			b = d;
+			d = c;
+			evalD = evalC;
+			c = b - invPhi * (b - a);
+			evalC = evaluateLookAt(satrec, obsGd, c);
+		}
+	}
+
+	const peakMs = Math.round(((a + b) / 2) / 1000) * 1000;
+	return evaluateLookAt(satrec, obsGd, peakMs);
+}
+
 export function calculatePasses(
 	satellites: SatelliteInfo[],
 	observer: ObserverLocation,
@@ -227,12 +352,30 @@ export function calculatePasses(
 	const allPasses: SatellitePass[] = [];
 	const startMs = startTime.getTime();
 	const endMs = startMs + durationHours * 3600 * 1000;
-	const stepMs = 30 * 1000; // 30 second step
+	const stepMs = 30 * 1000; // 30 second coarse scan step; AOS/peak/LOS refined to 1s
+	const leadMs = 20 * 60 * 1000; // Capture true AOS for passes already in progress at startTime
+	const scanStartMs = startMs - leadMs;
+	const scanEndMs = endMs + leadMs;
 
 	const obsGd = {
 		latitude: sat.degreesToRadians(observer.latitude),
 		longitude: sat.degreesToRadians(observer.longitude),
 		height: observer.altitude || 0.05,
+	};
+
+	const buildPoint = (ev: LookEval, clampZero = false): PassPoint => {
+		const date = new Date(ev.timeMs);
+		const sunEci = getSunEci(date);
+		const isSunlit = isSatelliteSunlit(ev.position, sunEci);
+		const sunEl = getSunElevation(date, observer);
+		return {
+			time: date,
+			azimuth: ev.azimuthDeg,
+			elevation: clampZero ? Math.max(0, ev.elevationDeg) : ev.elevationDeg,
+			rangeKm: ev.rangeKm,
+			isSunlit,
+			sunElevation: sunEl,
+		};
 	};
 
 	for (const satellite of satellites) {
@@ -248,62 +391,85 @@ export function calculatePasses(
 			let minRange = Infinity;
 			let passSunlitCount = 0;
 			let passNightCount = 0;
+			let prevTimeMs = scanStartMs;
+			let prevWasBelow = false;
 
-			for (let t = startMs; t <= endMs; t += stepMs) {
-				const date = new Date(t);
-				const posVel = sat.propagate(satrec, date);
-
-				if (!posVel || !posVel.position || typeof posVel.position === "boolean") {
+			for (let t = scanStartMs; t <= scanEndMs; t += stepMs) {
+				const ev = evaluateLookAt(satrec, obsGd, t);
+				if (!ev) {
 					continue;
 				}
 
-				const gmst = sat.gstime(date);
-				const posEcf = sat.eciToEcf(posVel.position, gmst);
-				const look = sat.ecfToLookAngles(obsGd, posEcf);
-				const elevationDeg = rad2deg(look.elevation);
-				const azimuthDeg = rad2deg(look.azimuth);
-
-				if (elevationDeg > 0) {
-					const sunEci = getSunEci(date);
-					const isSunlit = isSatelliteSunlit(posVel.position, sunEci);
-					const sunEl = getSunElevation(date, observer);
-
-					if (isSunlit) passSunlitCount++;
-					if (sunEl < -6) passNightCount++;
-
-					const point: PassPoint = {
-						time: date,
-						azimuth: azimuthDeg,
-						elevation: elevationDeg,
-						rangeKm: look.rangeSat,
-						isSunlit,
-						sunElevation: sunEl,
-					};
-
+				if (ev.elevationDeg > 0) {
 					if (!inPass) {
+						// Don't start brand-new passes after the requested prediction window ends
+						if (t > endMs) break;
+
 						inPass = true;
-						riseTime = date;
-						maxEl = elevationDeg;
-						maxElTime = date;
-						maxElAz = azimuthDeg;
-						minRange = look.rangeSat;
-						currentPoints = [point];
+						let aosEval = ev;
+						if (prevWasBelow) {
+							aosEval = refineHorizonCrossing(satrec, obsGd, prevTimeMs, t) || ev;
+						}
+						riseTime = new Date(aosEval.timeMs);
+						maxEl = ev.elevationDeg;
+						maxElTime = new Date(t);
+						maxElAz = ev.azimuthDeg;
+						minRange = ev.rangeKm;
+
+						const aosPoint = buildPoint(aosEval, true);
+						currentPoints = [aosPoint];
+						if (aosPoint.isSunlit) passSunlitCount++;
+						if (aosPoint.sunElevation < -6) passNightCount++;
+
+						if (t - aosEval.timeMs >= 1000) {
+							const samplePoint = buildPoint(ev);
+							currentPoints.push(samplePoint);
+							if (samplePoint.isSunlit) passSunlitCount++;
+							if (samplePoint.sunElevation < -6) passNightCount++;
+						}
 					} else {
+						const point = buildPoint(ev);
 						currentPoints.push(point);
-						if (elevationDeg > maxEl) {
-							maxEl = elevationDeg;
-							maxElTime = date;
-							maxElAz = azimuthDeg;
-							minRange = look.rangeSat;
+						if (point.isSunlit) passSunlitCount++;
+						if (point.sunElevation < -6) passNightCount++;
+
+						if (ev.elevationDeg > maxEl) {
+							maxEl = ev.elevationDeg;
+							maxElTime = new Date(t);
+							maxElAz = ev.azimuthDeg;
+							minRange = ev.rangeKm;
 						}
 					}
+					prevWasBelow = false;
 				} else {
 					if (inPass && riseTime && maxElTime) {
 						inPass = false;
-						const setTime = date;
+						const losEval = refineHorizonCrossing(satrec, obsGd, t, prevTimeMs) || ev;
+						const setTime = new Date(losEval.timeMs);
+						const losPoint = buildPoint(losEval, true);
+						if (losEval.timeMs - currentPoints[currentPoints.length - 1].time.getTime() >= 1000) {
+							currentPoints.push(losPoint);
+						}
+
+						// Refine peak elevation and time around the highest coarse sample
+						const peakSearchLow = Math.max(riseTime.getTime(), maxElTime.getTime() - stepMs);
+						const peakSearchHigh = Math.min(setTime.getTime(), maxElTime.getTime() + stepMs);
+						const refinedPeak = refinePeakElevation(satrec, obsGd, peakSearchLow, peakSearchHigh);
+						if (refinedPeak && refinedPeak.elevationDeg >= maxEl) {
+							maxEl = refinedPeak.elevationDeg;
+							maxElTime = new Date(refinedPeak.timeMs);
+							maxElAz = refinedPeak.azimuthDeg;
+							minRange = Math.min(minRange, refinedPeak.rangeKm);
+						}
+
 						const durationSec = Math.round((setTime.getTime() - riseTime.getTime()) / 1000);
 
-						if (maxEl >= minPeakElevation && currentPoints.length >= 2) {
+						if (
+							setTime.getTime() > startMs &&
+							riseTime.getTime() <= endMs &&
+							maxEl >= minPeakElevation &&
+							currentPoints.length >= 2
+						) {
 							const startPoint = currentPoints[0];
 							const endPoint = currentPoints[currentPoints.length - 1];
 
@@ -364,7 +530,9 @@ export function calculatePasses(
 						passSunlitCount = 0;
 						passNightCount = 0;
 					}
+					prevWasBelow = true;
 				}
+				prevTimeMs = t;
 			}
 		} catch (err) {
 			console.error(`Error calculating passes for ${satellite.name}:`, err);

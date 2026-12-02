@@ -339,7 +339,14 @@ export async function fetchSatNOGSTle(
 
 		const data = (await res.json()) as SatNOGSTle[];
 		if (Array.isArray(data) && data.length > 0) {
-			return data[0];
+			const valid = data.filter((t) => t && t.tle1 && t.tle2);
+			if (valid.length === 0) return null;
+			valid.sort((a, b) => {
+				const timeA = a.updated ? Date.parse(a.updated) : 0;
+				const timeB = b.updated ? Date.parse(b.updated) : 0;
+				return timeB - timeA;
+			});
+			return valid[0];
 		}
 		return null;
 	} catch (err) {
