@@ -3357,10 +3357,21 @@ input.lookup-input,
 }
 
 /* Token Input Form */
+.auth-form {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
 .token-input-wrapper {
 	position: relative;
 	display: flex;
 	align-items: center;
+}
+
+.token-input-wrapper .input-field {
+	width: 100%;
+	padding-right: 40px;
 }
 
 .token-toggle-btn {

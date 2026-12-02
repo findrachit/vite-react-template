@@ -196,10 +196,6 @@ export const FleetAccessModal: React.FC<FleetAccessModalProps> = ({
 					) : (
 						/* Unauthorized / Login Form */
 						<form onSubmit={handleAuthenticate} className="auth-form">
-							<p className="modal-desc">
-								Additions and deletions to the satellite fleet are access-controlled to prevent unauthorized modifications while enabling secure team management.
-							</p>
-
 							<div className="form-group">
 								<label>Fleet Access Token</label>
 								<div className="token-input-wrapper">

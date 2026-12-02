@@ -87,25 +87,15 @@ export const SatelliteFleet: React.FC<SatelliteFleetProps> = ({
 							<span>Reset Defaults</span>
 						</button>
 					)}
-					<button
-						className="btn-accent"
-						onClick={() => {
-							if (!isAuthorized) {
-								if (
-									window.confirm(
-										"Adding satellites requires an Access Token. Would you like to enter your access token first?"
-									)
-								) {
-									onOpenAccessModal();
-									return;
-								}
-							}
-							onOpenAddModal();
-						}}
-					>
-						<Plus size={16} />
-						<span>Add Satellite to Fleet</span>
-					</button>
+					{isAuthorized && (
+						<button
+							className="btn-accent"
+							onClick={onOpenAddModal}
+						>
+							<Plus size={16} />
+							<span>Add Satellite to Fleet</span>
+						</button>
+					)}
 				</div>
 			</div>
 
@@ -145,22 +135,12 @@ export const SatelliteFleet: React.FC<SatelliteFleetProps> = ({
 										<span className={`status-dot ${isOverhead ? "pulse" : ""}`} />
 										<span>{isOverhead ? "OVERHEAD NOW" : "IN ORBIT"}</span>
 									</div>
-									{onDeleteSatellite && (
+									{isAuthorized && onDeleteSatellite && (
 										<button
 											className="sat-delete-btn"
 											title={`Remove ${sat.displayName} from fleet`}
 											onClick={(e) => {
 												e.stopPropagation();
-												if (!isAuthorized) {
-													if (
-														window.confirm(
-															`Deleting ${sat.displayName} requires an Access Token. Would you like to enter your access token now?`
-														)
-													) {
-														onOpenAccessModal();
-													}
-													return;
-												}
 												if (window.confirm(`Remove ${sat.displayName} (NORAD #${sat.noradId}) from fleet?`)) {
 													onDeleteSatellite(sat.id || sat.noradId);
 												}
