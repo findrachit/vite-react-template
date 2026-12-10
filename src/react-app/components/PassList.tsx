@@ -309,7 +309,7 @@ export const PassList: React.FC<PassListProps> = ({
 								onChange={(e) => setMinElevationFilter(Number(e.target.value))}
 								className="select-field"
 							>
-								<option value={5}>All Passes (≥5°)</option>
+								<option value={DEFAULT_MIN_ELEVATION}>All Passes (≥{DEFAULT_MIN_ELEVATION}°)</option>
 								<option value={10}>Standard Passes (≥10°)</option>
 								<option value={25}>Good Passes (≥25°)</option>
 								<option value={50}>Overhead Passes (≥50°)</option>
@@ -492,7 +492,7 @@ export const PassList: React.FC<PassListProps> = ({
 							? `No passes found matching your sky access (${formatSkyAccessSummary(idealPassesSettings)}). Try selecting additional sky directions or resetting to Entire Sky.`
 							: selectedTransmission !== "all"
 							? `No passes found supporting ${selectedTransmission} under current filters. Try selecting "All Modes" or lowering the minimum elevation.`
-							: `Try clearing the "Naked-Eye Visible" toggle or setting the minimum elevation back to 5°.`}
+							: `Try clearing the "Naked-Eye Visible" toggle or setting the minimum elevation back to ${DEFAULT_MIN_ELEVATION}°.`}
 					</div>
 					<button
 						className="btn-secondary mt-12"
