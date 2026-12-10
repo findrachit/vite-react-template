@@ -13,7 +13,7 @@ import type {
 } from "../types";
 
 export const DEFAULT_PREDICTION_HOURS = 24;
-export const DEFAULT_MIN_ELEVATION = 5;
+export const DEFAULT_MIN_ELEVATION = 3;
 
 export const TIME_PERIOD_OPTIONS: TimePeriodOption[] = [
 	{ hours: 12, label: "12 Hours (0.5 days)", shortLabel: "12H" },
