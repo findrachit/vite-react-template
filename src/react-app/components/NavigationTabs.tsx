@@ -8,6 +8,7 @@ interface NavigationTabsProps {
 	passCount: number;
 	satelliteCount: number;
 	hasActivePass?: boolean;
+	activePassCount?: number;
 }
 
 export const NavigationTabs: React.FC<NavigationTabsProps> = ({
@@ -16,7 +17,9 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
 	passCount,
 	satelliteCount,
 	hasActivePass = false,
+	activePassCount,
 }) => {
+	const liveCount = activePassCount ?? (hasActivePass ? 1 : 0);
 	const handleTabClick = (e: React.MouseEvent<HTMLAnchorElement>, tab: TabType) => {
 		// Allow normal browser new-tab behavior when modifier keys are pressed
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
@@ -39,9 +42,12 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
 				>
 					<Clock size={16} />
 					<span>Next Upcoming Pass</span>
-					{hasActivePass ? (
-						<span className="tab-badge tab-badge-live" title="Pass currently in progress">
-							LIVE
+					{liveCount > 0 ? (
+						<span
+							className="tab-badge tab-badge-live"
+							title={`${liveCount} ${liveCount === 1 ? "pass" : "passes"} currently in progress`}
+						>
+							{liveCount > 1 ? `${liveCount} LIVE` : "LIVE"}
 						</span>
 					) : (
 						<span className="tab-badge">NEXT</span>
