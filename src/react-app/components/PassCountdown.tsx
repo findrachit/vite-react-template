@@ -13,7 +13,8 @@ import type { SatellitePass, LiveTelemetry, IdealPassesSettings } from "../types
 import {
 	formatDuration,
 	getSatelliteTransmissions,
-	getActiveTransmission,
+	getActiveTransmissionIndex,
+	getTransmissionLabel,
 	formatPredictionPeriod,
 } from "../utils/satelliteTracker";
 import {
@@ -41,7 +42,8 @@ interface PassCardSharedProps {
 	pass: SatellitePass;
 	now: Date;
 	effectiveTransmissionType?: string;
-	onSelectTransmission: (passId: string, type: string) => void;
+	overrideTransIndex?: number;
+	onSelectTransmission: (passId: string, transIndex: number, type: string) => void;
 	onSelectPassForRadar: (pass: SatellitePass) => void;
 	onViewAllPasses?: () => void;
 	passCount?: number;
@@ -79,6 +81,7 @@ const ActivePassCard: React.FC<ActivePassCardProps> = ({
 	now,
 	liveTelemetry,
 	effectiveTransmissionType,
+	overrideTransIndex,
 	onSelectTransmission,
 	onSelectPassForRadar,
 	onViewAllPasses,
@@ -87,7 +90,12 @@ const ActivePassCard: React.FC<ActivePassCardProps> = ({
 }) => {
 	const remainingSec = Math.max(0, Math.floor((pass.endTime.getTime() - now.getTime()) / 1000));
 	const transmissions = getSatelliteTransmissions(pass);
-	const activeTrans = getActiveTransmission(transmissions, effectiveTransmissionType);
+	const activeTransIndex = getActiveTransmissionIndex(
+		transmissions,
+		effectiveTransmissionType,
+		overrideTransIndex
+	);
+	const activeTrans = activeTransIndex >= 0 ? transmissions[activeTransIndex] : undefined;
 	const isEntireSky = !idealPassesSettings || idealPassesSettings.entireSky;
 	const isActiveIdeal = idealPassesSettings ? isPassIdeal(pass, idealPassesSettings) : true;
 	const activePrimaryDir = getPassPrimaryDirection(pass);
@@ -162,15 +170,19 @@ const ActivePassCard: React.FC<ActivePassCardProps> = ({
 						{activeTrans?.frequency || "Unspecified"}
 					</span>
 					<div className="cd-mode-chips">
-						{transmissions.map((t) => (
+						{transmissions.map((t, idx) => (
 							<button
-								key={t.type}
+								key={`${t.type}-${t.frequency}-${idx}`}
 								type="button"
-								className={`cd-mode-chip ${t.type === activeTrans?.type ? "active" : ""}`}
-								onClick={() => onSelectTransmission(pass.id, t.type)}
-								title={`${t.type}: ${t.frequency}`}
+								className={`cd-mode-chip ${idx === activeTransIndex ? "active" : ""}`}
+								onClick={() => onSelectTransmission(pass.id, idx, t.type)}
+								title={
+									t.description
+										? `${t.type}: ${t.frequency} — ${t.description}`
+										: `${t.type}: ${t.frequency}`
+								}
 							>
-								{t.type}
+								{getTransmissionLabel(transmissions, idx)}
 							</button>
 						))}
 					</div>
@@ -216,6 +228,7 @@ const UpcomingPassCard: React.FC<UpcomingPassCardProps> = ({
 	isOverlappingActive,
 	isSecondarySimultaneous,
 	effectiveTransmissionType,
+	overrideTransIndex,
 	onSelectTransmission,
 	onSelectPassForRadar,
 	onViewAllPasses,
@@ -223,7 +236,12 @@ const UpcomingPassCard: React.FC<UpcomingPassCardProps> = ({
 	idealPassesSettings,
 }) => {
 	const transmissions = getSatelliteTransmissions(pass);
-	const activeTrans = getActiveTransmission(transmissions, effectiveTransmissionType);
+	const activeTransIndex = getActiveTransmissionIndex(
+		transmissions,
+		effectiveTransmissionType,
+		overrideTransIndex
+	);
+	const activeTrans = activeTransIndex >= 0 ? transmissions[activeTransIndex] : undefined;
 	const isEntireSky = !idealPassesSettings || idealPassesSettings.entireSky;
 	const isIdealNext = idealPassesSettings ? isPassIdeal(pass, idealPassesSettings) : true;
 	const nextPrimaryDir = getPassPrimaryDirection(pass);
@@ -373,15 +391,19 @@ const UpcomingPassCard: React.FC<UpcomingPassCardProps> = ({
 							{activeTrans?.frequency || "Unspecified"}
 						</span>
 						<div className="cd-mode-chips">
-							{transmissions.map((t) => (
+							{transmissions.map((t, idx) => (
 								<button
-									key={t.type}
+									key={`${t.type}-${t.frequency}-${idx}`}
 									type="button"
-									className={`cd-mode-chip ${t.type === activeTrans?.type ? "active" : ""}`}
-									onClick={() => onSelectTransmission(pass.id, t.type)}
-									title={`${t.type}: ${t.frequency}`}
+									className={`cd-mode-chip ${idx === activeTransIndex ? "active" : ""}`}
+									onClick={() => onSelectTransmission(pass.id, idx, t.type)}
+									title={
+										t.description
+											? `${t.type}: ${t.frequency} — ${t.description}`
+											: `${t.type}: ${t.frequency}`
+									}
 								>
-									{t.type}
+									{getTransmissionLabel(transmissions, idx)}
 								</button>
 							))}
 						</div>
@@ -437,7 +459,7 @@ export const PassCountdown: React.FC<PassCountdownProps> = ({
 }) => {
 	const [now, setNow] = useState(new Date());
 	const [cardTransmissionOverrides, setCardTransmissionOverrides] = useState<
-		Record<string, string>
+		Record<string, number>
 	>({});
 
 	useEffect(() => {
@@ -445,10 +467,10 @@ export const PassCountdown: React.FC<PassCountdownProps> = ({
 		return () => clearInterval(interval);
 	}, []);
 
-	const handleSelectTransmission = (passId: string, type: string) => {
+	const handleSelectTransmission = (passId: string, transIndex: number, type: string) => {
 		setCardTransmissionOverrides((prev) => ({
 			...prev,
-			[passId]: type,
+			[passId]: transIndex,
 		}));
 		if (onSelectTransmissionType && activePasses.length + upcomingPasses.length <= 1) {
 			onSelectTransmissionType(type);
@@ -557,9 +579,8 @@ export const PassCountdown: React.FC<PassCountdownProps> = ({
 					pass={pass}
 					now={now}
 					liveTelemetry={liveTelemetries[pass.satelliteId] ?? null}
-					effectiveTransmissionType={
-						cardTransmissionOverrides[pass.id] ?? selectedTransmissionType
-					}
+					effectiveTransmissionType={selectedTransmissionType}
+					overrideTransIndex={cardTransmissionOverrides[pass.id]}
 					onSelectTransmission={handleSelectTransmission}
 					onSelectPassForRadar={onSelectPassForRadar}
 					onViewAllPasses={onViewAllPasses}
@@ -575,9 +596,8 @@ export const PassCountdown: React.FC<PassCountdownProps> = ({
 					now={now}
 					isOverlappingActive={activePasses.length > 0}
 					isSecondarySimultaneous={activePasses.length === 0 && idx > 0}
-					effectiveTransmissionType={
-						cardTransmissionOverrides[pass.id] ?? selectedTransmissionType
-					}
+					effectiveTransmissionType={selectedTransmissionType}
+					overrideTransIndex={cardTransmissionOverrides[pass.id]}
 					onSelectTransmission={handleSelectTransmission}
 					onSelectPassForRadar={onSelectPassForRadar}
 					onViewAllPasses={onViewAllPasses}
