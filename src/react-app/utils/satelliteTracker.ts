@@ -636,18 +636,82 @@ export function matchesTransmissionType(
 }
 
 /**
+ * Returns the index of the active transmission from a list based on an explicit
+ * per-card override index or chosen transmission type, defaulting to 0.
+ */
+export function getActiveTransmissionIndex(
+	transmissions: SatelliteTransmission[],
+	selectedType?: string,
+	overrideIndex?: number
+): number {
+	if (!transmissions || transmissions.length === 0) return -1;
+	if (
+		overrideIndex !== undefined &&
+		Number.isInteger(overrideIndex) &&
+		overrideIndex >= 0 &&
+		overrideIndex < transmissions.length
+	) {
+		return overrideIndex;
+	}
+	if (!selectedType || selectedType === "all") return 0;
+	const normTarget = selectedType.trim().toLowerCase();
+	const matchIdx = transmissions.findIndex((t) => {
+		const normType = t.type.trim().toLowerCase();
+		return normType === normTarget || normType.includes(normTarget) || normTarget.includes(normType);
+	});
+	return matchIdx !== -1 ? matchIdx : 0;
+}
+
+/**
  * Returns the matching transmission from a list based on chosen type, or defaults to the first one.
  */
 export function getActiveTransmission(
 	transmissions: SatelliteTransmission[],
 	selectedType?: string
 ): SatelliteTransmission | undefined {
-	if (!transmissions || transmissions.length === 0) return undefined;
-	if (!selectedType || selectedType === "all") return transmissions[0];
-	const normTarget = selectedType.trim().toLowerCase();
-	const match = transmissions.find((t) => {
-		const normType = t.type.trim().toLowerCase();
-		return normType === normTarget || normType.includes(normTarget) || normTarget.includes(normType);
-	});
-	return match || transmissions[0];
+	const idx = getActiveTransmissionIndex(transmissions, selectedType);
+	return idx >= 0 ? transmissions[idx] : undefined;
+}
+
+/**
+ * Returns a display label for a transmission button, disambiguating when a satellite
+ * has multiple transmitters sharing the same type (e.g., multiple "Transmitter" or "Transceiver" entries).
+ */
+export function getTransmissionLabel(
+	transmissions: SatelliteTransmission[],
+	index: number
+): string {
+	const target = transmissions[index];
+	if (!target) return "";
+
+	const normTargetType = target.type.trim();
+	const sameTypeIndices: number[] = [];
+	for (let i = 0; i < transmissions.length; i++) {
+		if (transmissions[i].type.trim() === normTargetType) {
+			sameTypeIndices.push(i);
+		}
+	}
+
+	if (sameTypeIndices.length <= 1) {
+		return target.type;
+	}
+
+	const posInGroup = sameTypeIndices.indexOf(index);
+	const extractPrimaryFreq = (freq: string): string =>
+		freq.split("/")[0].replace(/\s*\((?:Down|Up)\)/gi, "").trim();
+
+	const shortFreqs = sameTypeIndices.map((i) => extractPrimaryFreq(transmissions[i].frequency || ""));
+	const allFreqsMeaningful = shortFreqs.every(
+		(f) => f.length > 0 && f !== "Frequency TBD" && f !== "Unspecified"
+	);
+	if (allFreqsMeaningful && new Set(shortFreqs).size === sameTypeIndices.length) {
+		return `${target.type} (${shortFreqs[posInGroup]})`;
+	}
+
+	const bands = sameTypeIndices.map((i) => transmissions[i].band?.trim() || "");
+	if (bands.every((b) => b.length > 0) && new Set(bands).size === sameTypeIndices.length) {
+		return `${target.type} (${bands[posInGroup]})`;
+	}
+
+	return `${target.type} #${posInGroup + 1}`;
 }

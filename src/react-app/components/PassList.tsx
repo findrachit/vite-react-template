@@ -17,7 +17,8 @@ import {
 	formatDuration,
 	getSatelliteTransmissions,
 	matchesTransmissionType,
-	getActiveTransmission,
+	getActiveTransmissionIndex,
+	getTransmissionLabel,
 	TIME_PERIOD_OPTIONS,
 	formatPredictionPeriod,
 	DEFAULT_MIN_ELEVATION,
@@ -66,8 +67,8 @@ export const PassList: React.FC<PassListProps> = ({
 	const [timeMode, setTimeMode] = useState<"local" | "utc">("local");
 	const [localTransmissionType, setLocalTransmissionType] = useState<string>("all");
 
-	// Local overrides per pass card if user clicks a transmission chip on that specific card
-	const [cardTransmissionOverrides, setCardTransmissionOverrides] = useState<Record<string, string>>({});
+	// Local overrides per pass card (by transmission index) if user clicks a transmission chip on that specific card
+	const [cardTransmissionOverrides, setCardTransmissionOverrides] = useState<Record<string, number>>({});
 
 	const selectedTransmission = propSelectedTransmissionType ?? localTransmissionType;
 
@@ -76,12 +77,13 @@ export const PassList: React.FC<PassListProps> = ({
 			onSelectTransmissionType(type);
 		}
 		setLocalTransmissionType(type);
+		setCardTransmissionOverrides({});
 	};
 
-	const handleSetCardTransmission = (passId: string, type: string) => {
+	const handleSetCardTransmission = (passId: string, transIndex: number) => {
 		setCardTransmissionOverrides((prev) => ({
 			...prev,
-			[passId]: type,
+			[passId]: transIndex,
 		}));
 	};
 
@@ -515,18 +517,16 @@ export const PassList: React.FC<PassListProps> = ({
 								const isSelected = selectedPassId === pass.id;
 								const transmissions = getSatelliteTransmissions(pass);
 
-								// Determine active transmission for this pass card:
-								// 1. Specific card override if clicked by user
+								// Determine active transmission for this pass card by index:
+								// 1. Specific card override index if clicked by user
 								// 2. Or matching transmission if global filter is active
 								// 3. Or first transmission in list
-								const activeTransType =
-									cardTransmissionOverrides[pass.id] ||
-									(selectedTransmission !== "all" && matchesTransmissionType(transmissions, selectedTransmission)
-										? getActiveTransmission(transmissions, selectedTransmission)?.type
-										: transmissions[0]?.type);
-
-								const activeTrans =
-									transmissions.find((t) => t.type === activeTransType) || transmissions[0];
+								const activeTransIndex = getActiveTransmissionIndex(
+									transmissions,
+									selectedTransmission,
+									cardTransmissionOverrides[pass.id]
+								);
+								const activeTrans = activeTransIndex >= 0 ? transmissions[activeTransIndex] : undefined;
 
 								const isIdeal = isPassIdeal(pass, idealPassesSettings);
 								const primaryDir = getPassPrimaryDirection(pass);
@@ -649,7 +649,8 @@ export const PassList: React.FC<PassListProps> = ({
 													<span className="mode-label">Mode:</span>
 													<div className="trans-pill-group">
 														{transmissions.map((t, idx) => {
-															const isActive = activeTrans?.type === t.type;
+															const isActive = idx === activeTransIndex;
+															const label = getTransmissionLabel(transmissions, idx);
 															return (
 																<button
 																	key={`${t.type}-${t.frequency}-${idx}`}
@@ -657,11 +658,15 @@ export const PassList: React.FC<PassListProps> = ({
 																	className={`trans-mode-pill ${isActive ? "active" : ""}`}
 																	onClick={(e) => {
 																		e.stopPropagation();
-																		handleSetCardTransmission(pass.id, t.type);
+																		handleSetCardTransmission(pass.id, idx);
 																	}}
-																	title={`Switch to ${t.type} (${t.frequency})`}
+																	title={
+																		t.description
+																			? `Switch to ${t.type} (${t.frequency}) — ${t.description}`
+																			: `Switch to ${t.type} (${t.frequency})`
+																	}
 																>
-																	{t.type}
+																	{label}
 																</button>
 															);
 														})}
