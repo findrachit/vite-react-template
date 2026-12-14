@@ -20,6 +20,7 @@ import {
 	saveIdealPassesSettings,
 	isPassIdeal,
 } from "./utils/idealPasses";
+import { selectHeroPasses } from "./utils/passSelection";
 import { TabType, resolveTabFromPath, ROUTE_PATHS, TAB_TITLES } from "./routes";
 import { Starfield } from "./components/Starfield";
 import { Header } from "./components/Header";
@@ -467,34 +468,11 @@ export function App() {
 		return () => clearInterval(interval);
 	}, [satellites, location]);
 
-	// Identify active pass (right now) and immediate next upcoming pass
-	const { activePass, nextPass } = useMemo(() => {
-		const nowMs = currentTime.getTime();
-		let active: SatellitePass | null = null;
-		let next: SatellitePass | null = null;
-
-		// When restricted sky access is set (e.g. east & south balconies), focus on passes the observer can track
-		const candidatePasses = idealPassesSettings.entireSky
-			? passes
-			: passes.filter((p) => isPassIdeal(p, idealPassesSettings));
-
-		const effectivePasses = candidatePasses.length > 0 ? candidatePasses : passes;
-
-		for (const p of effectivePasses) {
-			const startMs = p.startTime.getTime();
-			const endMs = p.endTime.getTime();
-
-			if (nowMs >= startMs && nowMs <= endMs) {
-				active = p;
-				break;
-			}
-			if (startMs > nowMs && !next) {
-				next = p;
-			}
-		}
-
-		return { activePass: active, nextPass: next };
-	}, [passes, currentTime, idealPassesSettings]);
+	// Identify all currently active passes and any overlapping immediate upcoming passes
+	const { activePasses, upcomingPasses } = useMemo(
+		() => selectHeroPasses(passes, currentTime.getTime(), idealPassesSettings),
+		[passes, currentTime, idealPassesSettings]
+	);
 
 	// Location saving handler
 	const handleSaveLocation = (newLoc: ObserverLocation) => {
@@ -795,16 +773,17 @@ export function App() {
 							: passes.filter((p) => isPassIdeal(p, idealPassesSettings)).length
 					}
 					satelliteCount={satellites.length}
-					hasActivePass={Boolean(activePass)}
+					hasActivePass={activePasses.length > 0}
+					activePassCount={activePasses.length}
 				/>
 
 				{/* Tab 1: Next Upcoming Pass (Hero View) */}
 				{activeTab === "hero" && (
 					<div className="hero-page-view">
 						<PassCountdown
-							nextPass={nextPass}
-							activePass={activePass}
-							liveTelemetry={activePass ? liveTelemetries[activePass.satelliteId] : null}
+							activePasses={activePasses}
+							upcomingPasses={upcomingPasses}
+							liveTelemetries={liveTelemetries}
 							onSelectPassForRadar={handleSelectPassForRadar}
 							selectedTransmissionType={selectedTransmissionType}
 							onSelectTransmissionType={setSelectedTransmissionType}
