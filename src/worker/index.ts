@@ -936,13 +936,35 @@ app.get("/api/satellites", async (c) => {
 	);
 
 	if (fleetUpdated && c.env.SATELLITES_KV) {
+		const kv = c.env.SATELLITES_KV;
+		const refreshedByNorad = new Map(refreshedSats.map((s) => [s.noradId, s]));
 		c.executionCtx.waitUntil(
-			c.env.SATELLITES_KV.put(SATELLITES_KV_KEY, JSON.stringify(refreshedSats)).catch((err) => {
-				console.warn("Failed to persist refreshed fleet TLEs to KV:", err);
-			})
+			(async () => {
+				try {
+					// Re-read the latest KV fleet before writing so TLE refreshes never overwrite concurrent deletes/adds
+					const latest = await kv.get<SatelliteRecord[]>(SATELLITES_KV_KEY, "json");
+					const baseFleet =
+						latest && Array.isArray(latest) && latest.length > 0 ? latest : refreshedSats;
+					const merged = baseFleet.map((sat) => {
+						const updated = refreshedByNorad.get(sat.noradId);
+						if (updated && isNewerTle(updated.tleLine1, sat.tleLine1)) {
+							return {
+								...sat,
+								tleLine1: updated.tleLine1,
+								tleLine2: updated.tleLine2,
+							};
+						}
+						return sat;
+					});
+					await kv.put(SATELLITES_KV_KEY, JSON.stringify(merged));
+				} catch (err) {
+					console.warn("Failed to persist refreshed fleet TLEs to KV:", err);
+				}
+			})()
 		);
 	}
 
+	c.header("Cache-Control", "no-store");
 	return c.json(refreshedSats);
 });
 
