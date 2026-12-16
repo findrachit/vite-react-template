@@ -13,7 +13,6 @@ import {
 	calculateLiveTelemetry,
 	DEFAULT_PREDICTION_HOURS,
 	DEFAULT_MIN_ELEVATION,
-	isNewerTle,
 } from "./utils/satelliteTracker";
 import {
 	loadIdealPassesSettings,
@@ -60,6 +59,21 @@ function enrichSatelliteMetadata(sat: SatelliteInfo): SatelliteInfo {
 		frequency: sat.frequency || known.frequency,
 		transmissions: sat.transmissions && sat.transmissions.length > 0 ? sat.transmissions : known.transmissions,
 	};
+}
+
+function persistCustomSatellitesCache(fleet: SatelliteInfo[]): void {
+	try {
+		const customOnly = fleet.filter(
+			(s) => !defaultSatellitesJson.some((d) => d.id === s.id || d.noradId === s.noradId)
+		);
+		if (customOnly.length === 0) {
+			localStorage.removeItem(STORAGE_KEY_SATELLITES);
+		} else {
+			localStorage.setItem(STORAGE_KEY_SATELLITES, JSON.stringify(customOnly));
+		}
+	} catch {
+		// ignore localStorage error
+	}
 }
 
 export function App() {
@@ -248,122 +262,22 @@ export function App() {
 		};
 	}, []);
 
-	// Helper to refresh TLEs for any local-only satellites not present on the server
-	const refreshLocalTles = useCallback(
-		async (sats: SatelliteInfo[], forceRefresh = false): Promise<SatelliteInfo[]> => {
-			return Promise.all(
-				sats.map(async (s) => {
-					try {
-						const res = await fetch(
-							`/api/tle/${s.noradId}${forceRefresh ? "?refresh=1" : ""}`
-						);
-						if (!res.ok) return s;
-						const data = (await res.json()) as {
-							tleLine1?: string;
-							tleLine2?: string;
-						};
-						if (
-							data.tleLine1 &&
-							data.tleLine2 &&
-							isNewerTle(data.tleLine1, s.tleLine1)
-						) {
-							return {
-								...s,
-								tleLine1: data.tleLine1,
-								tleLine2: data.tleLine2,
-							};
-						}
-					} catch {
-						// Ignore per-satellite TLE refresh error
-					}
-					return s;
-				})
-			);
-		},
-		[]
-	);
-
-	// Synchronize satellite fleet with server storage (and refresh live TLEs)
+	// Synchronize satellite fleet with server storage (and refresh live TLEs).
+	// Server KV is the single source of truth; localStorage is kept strictly as an offline
+	// read cache so satellites deleted on another browser/device are not resurrected.
 	useEffect(() => {
 		let isMounted = true;
 
 		async function fetchFleetFromKV() {
 			try {
-				const res = await fetch("/api/satellites");
+				const res = await fetch("/api/satellites", { cache: "no-store" });
 				if (!res.ok) throw new Error("Failed to fetch fleet");
 				const kvSats = (await res.json()) as SatelliteInfo[];
 				if (!isMounted || !Array.isArray(kvSats) || kvSats.length === 0) return;
 
 				const enrichedKv = kvSats.map(enrichSatelliteMetadata);
-
-				// Check if there are local offline additions to sync to server
-				try {
-					const saved = localStorage.getItem(STORAGE_KEY_SATELLITES);
-					if (saved) {
-						const custom = JSON.parse(saved) as SatelliteInfo[];
-						const kvByNorad = new Map(enrichedKv.map((s) => [s.noradId, s]));
-						const kvIds = new Set(enrichedKv.map((s) => s.id));
-
-						// Keep local custom TLEs in sync with fresher server TLEs
-						const syncedCustom = custom.map((c) => {
-							const serverMatch = kvByNorad.get(c.noradId);
-							if (serverMatch && isNewerTle(serverMatch.tleLine1, c.tleLine1)) {
-								return {
-									...c,
-									tleLine1: serverMatch.tleLine1,
-									tleLine2: serverMatch.tleLine2,
-								};
-							}
-							return c;
-						});
-
-						const unsynced = syncedCustom.filter(
-							(s) => !kvIds.has(s.id) && !kvByNorad.has(s.noradId)
-						);
-
-						const refreshedUnsynced =
-							unsynced.length > 0 ? await refreshLocalTles(unsynced) : [];
-
-						// Persist updated local custom TLEs back to localStorage
-						const updatedCustom = syncedCustom.map((c) => {
-							const refreshed = refreshedUnsynced.find((u) => u.noradId === c.noradId);
-							return refreshed || c;
-						});
-						try {
-							localStorage.setItem(STORAGE_KEY_SATELLITES, JSON.stringify(updatedCustom));
-						} catch {
-							// ignore
-						}
-
-						// If user has a valid auth token, sync custom satellites to server
-						if (refreshedUnsynced.length > 0 && authToken) {
-							for (const s of refreshedUnsynced) {
-								await fetch("/api/satellites", {
-									method: "POST",
-									headers: {
-										"Content-Type": "application/json",
-										Authorization: `Bearer ${authToken}`,
-									},
-									body: JSON.stringify(s),
-								}).catch(() => {});
-							}
-						}
-
-						if (!isMounted) return;
-
-						if (refreshedUnsynced.length > 0) {
-							const enrichedUnsynced = refreshedUnsynced.map(enrichSatelliteMetadata);
-							setSatellites([...enrichedKv, ...enrichedUnsynced]);
-							return;
-						}
-					}
-				} catch {
-					// ignore localStorage sync error
-				}
-
-				if (isMounted) {
-					setSatellites(enrichedKv);
-				}
+				persistCustomSatellitesCache(enrichedKv);
+				setSatellites(enrichedKv);
 			} catch (err) {
 				console.warn("Using offline / initial satellite catalog:", err);
 			}
@@ -374,7 +288,7 @@ export function App() {
 		return () => {
 			isMounted = false;
 		};
-	}, [authToken, refreshLocalTles]);
+	}, []);
 
 	// Auto-detect GPS location on initial load if not already saved
 	useEffect(() => {
@@ -415,29 +329,13 @@ export function App() {
 	const recomputePasses = useCallback(async () => {
 		setIsRefreshing(true);
 		try {
-			const res = await fetch("/api/satellites?refresh=1");
+			const res = await fetch("/api/satellites?refresh=1", { cache: "no-store" });
 			if (res.ok) {
 				const kvSats = (await res.json()) as SatelliteInfo[];
 				if (Array.isArray(kvSats) && kvSats.length > 0) {
 					const enrichedKv = kvSats.map(enrichSatelliteMetadata);
-					const kvByNorad = new Map(enrichedKv.map((s) => [s.noradId, s]));
-
-					// Also refresh any local-only custom satellites not in KV
-					const localOnly = satellites.filter((s) => !kvByNorad.has(s.noradId));
-					const refreshedLocal =
-						localOnly.length > 0 ? await refreshLocalTles(localOnly, true) : [];
-
-					const merged = [...enrichedKv, ...refreshedLocal.map(enrichSatelliteMetadata)];
-					setSatellites(merged);
-
-					try {
-						const customOnly = merged.filter(
-							(s) => !defaultSatellitesJson.some((d) => d.id === s.id || d.noradId === s.noradId)
-						);
-						localStorage.setItem(STORAGE_KEY_SATELLITES, JSON.stringify(customOnly));
-					} catch {
-						// ignore
-					}
+					setSatellites(enrichedKv);
+					persistCustomSatellitesCache(enrichedKv);
 				}
 			}
 		} catch (err) {
@@ -446,7 +344,7 @@ export function App() {
 			setRefreshKey((k) => k + 1);
 			setTimeout(() => setIsRefreshing(false), 300);
 		}
-	}, [satellites, refreshLocalTles]);
+	}, []);
 
 	// Live telemetry ticker (every 1 second)
 	const [liveTelemetries, setLiveTelemetries] = useState<Record<string, LiveTelemetry | null>>({});
@@ -571,14 +469,7 @@ export function App() {
 				const updated = exists
 					? prev.map((s) => (s.id === newSat.id || s.noradId === newSat.noradId ? newSat : s))
 					: [...prev, newSat];
-				try {
-					const customOnly = updated.filter(
-						(s) => !defaultSatellitesJson.some((d) => d.id === s.id || d.noradId === s.noradId)
-					);
-					localStorage.setItem(STORAGE_KEY_SATELLITES, JSON.stringify(customOnly));
-				} catch {
-					// ignore
-				}
+				persistCustomSatellitesCache(updated);
 				return updated;
 			});
 
@@ -631,14 +522,7 @@ export function App() {
 			// Update state only on verified server success
 			setSatellites((prev) => {
 				const updated = prev.filter((s) => s.id !== targetStr && s.noradId.toString() !== targetStr);
-				try {
-					const customOnly = updated.filter(
-						(s) => !defaultSatellitesJson.some((d) => d.id === s.id || d.noradId === s.noradId)
-					);
-					localStorage.setItem(STORAGE_KEY_SATELLITES, JSON.stringify(customOnly));
-				} catch {
-					// ignore
-				}
+				persistCustomSatellitesCache(updated);
 				return updated;
 			});
 
