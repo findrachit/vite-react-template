@@ -3,6 +3,44 @@ export interface SatelliteTransmission {
 	frequency: string; // e.g., "437.350 MHz", "145.800 MHz"
 	band?: string; // e.g., "UHF", "VHF"
 	description?: string; // e.g., "4800 / 9600 bps USP Telemetry"
+	mode?: string;
+	uplink?: string;
+	downlink?: string;
+}
+
+export interface AmsatModeSummary {
+	amsatName: string;
+	displayName: string;
+	baseName: string;
+	modeTag: string;
+	noradId: number | null;
+	website?: string;
+	isActive: boolean;
+	heardCount: number;
+	telemetryOnlyCount: number;
+	notHeardCount: number;
+	latestActiveTime?: string;
+	latestReportTime?: string;
+}
+
+export interface AmsatStatusResponse {
+	hours: number;
+	fetchedAt: string;
+	source: string;
+	entries: AmsatModeSummary[];
+}
+
+export interface AmsatTransmitterStatus {
+	isActive: boolean;
+	amsatDisplayName: string;
+	modeTag: string;
+	heardCount: number;
+	telemetryOnlyCount: number;
+	notHeardCount: number;
+	latestActiveTime?: string;
+	latestReportTime?: string;
+	website?: string;
+	tooltip: string;
 }
 
 export interface SatelliteInfo {

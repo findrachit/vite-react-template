@@ -9,6 +9,7 @@ import {
 	formatSatNOGSTransmitters,
 	SATNOGS_KV_TOKEN_KEY,
 } from "./satnogs";
+import { getAmsatStatusSummary } from "./amsat";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -1822,6 +1823,18 @@ app.delete("/api/satnogs/token", async (c) => {
 		success: true,
 		message: "SatNOGS API token removed from Workers KV.",
 	});
+});
+
+// ==========================================
+// AMSAT Live OSCAR Satellite Status Endpoint
+// ==========================================
+
+// Returns 48-hour transmitter activity reports from status.amsat.org (cached >= 5 min)
+app.get("/api/amsat/status", async (c) => {
+	const forceRefresh = c.req.query("refresh") === "1" || c.req.query("refresh") === "true";
+	const payload = await getAmsatStatusSummary(c.env, { forceRefresh });
+	c.header("Cache-Control", "public, max-age=300");
+	return c.json(payload);
 });
 
 export default app;

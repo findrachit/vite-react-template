@@ -484,7 +484,14 @@ export const SkyRadar: React.FC<SkyRadarProps> = ({
 										<Radio size={12} className="text-cyan" />
 										<span>Transmissions & Frequencies:</span>
 									</div>
-									<TransmissionSpecList transmissions={transmissions} />
+									<TransmissionSpecList
+										transmissions={transmissions}
+										satellite={{
+											noradId: activePass.noradId,
+											name: activePass.satelliteName,
+											displayName: activePass.satelliteDisplayName,
+										}}
+									/>
 								</div>
 							);
 						})()}

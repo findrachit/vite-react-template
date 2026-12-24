@@ -8,9 +8,13 @@ import {
 	AlertCircle,
 	Lock,
 	Loader2,
+	Activity,
 } from "lucide-react";
 import type { SatelliteInfo, SatelliteSearchResult } from "../types";
 import { KNOWN_METADATA } from "../utils/knownMetadata";
+import { useAmsatStatus } from "../context/amsatContextValue";
+import { getSatelliteAmsatActiveSummary } from "../utils/amsatStatus";
+import { TransmissionSpecList } from "./TransmissionInfo";
 
 interface AddSatelliteModalProps {
 	isOpen: boolean;
@@ -66,6 +70,7 @@ export const AddSatelliteModal: React.FC<AddSatelliteModalProps> = ({
 	const [fetchedTransmissions, setFetchedTransmissions] = useState<SatelliteInfo["transmissions"] | undefined>(undefined);
 	const [isLoading, setIsLoading] = useState(false);
 	const [statusMessage, setStatusMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
+	const { entries: amsatEntries } = useAmsatStatus();
 
 	const existingNoradSet = useMemo(() => {
 		return new Set((existingSatellites || []).map((s) => s.noradId));
@@ -367,6 +372,11 @@ export const AddSatelliteModal: React.FC<AddSatelliteModalProps> = ({
 								{searchResults.map((sat) => {
 									const isAlreadyTracked =
 										existingNoradSet.has(sat.noradId) || addedNoradIds.has(sat.noradId);
+									const amsatSummary = getSatelliteAmsatActiveSummary(
+										sat,
+										sat.transmissions,
+										amsatEntries
+									);
 									return (
 										<div key={sat.noradId} className="lookup-result-card">
 											<div className="lookup-result-info">
@@ -380,8 +390,20 @@ export const AddSatelliteModal: React.FC<AddSatelliteModalProps> = ({
 													{sat.category && <span className="lookup-tag">{sat.category}</span>}
 													{sat.frequency && <span className="lookup-freq">{sat.frequency}</span>}
 													{sat.transmissions && sat.transmissions.length > 0 && (
-														<span className="lookup-transmitters-pill" title={`${sat.transmissions.length} active radio transmitters from SatNOGS DB`}>
+														<span className="lookup-transmitters-pill" title={`${sat.transmissions.length} radio transmitters from SatNOGS DB`}>
 															📻 {sat.transmissions.length} transmitter{sat.transmissions.length > 1 ? "s" : ""}
+														</span>
+													)}
+													{amsatSummary.activeCount > 0 && (
+														<span
+															className="amsat-active-badge"
+															title={amsatSummary.tooltip}
+															aria-label={amsatSummary.tooltip}
+														>
+															<Activity size={11} className="amsat-active-icon" />
+															<span>
+																{amsatSummary.activeCount} active (48h)
+															</span>
 														</span>
 													)}
 													<span className={`lookup-source ${sat.source === "satnogs" ? "lookup-source-satnogs" : ""}`}>
@@ -511,6 +533,20 @@ export const AddSatelliteModal: React.FC<AddSatelliteModalProps> = ({
 								required
 							/>
 						</div>
+
+						{fetchedTransmissions && fetchedTransmissions.length > 0 && (
+							<div className="form-group">
+								<label>Detected Transmitters ({fetchedTransmissions.length})</label>
+								<TransmissionSpecList
+									transmissions={fetchedTransmissions}
+									satellite={{
+										noradId: parseInt(noradInput, 10) || undefined,
+										name: nameInput,
+										displayName: nameInput,
+									}}
+								/>
+							</div>
+						)}
 
 						{statusMessage && (
 							<div
