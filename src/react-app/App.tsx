@@ -34,6 +34,7 @@ import { FleetAccessModal } from "./components/FleetAccessModal";
 import { IdealPassesModal } from "./components/IdealPassesModal";
 import { Check, AlertCircle, X, ShieldCheck } from "lucide-react";
 import { KNOWN_METADATA } from "./utils/knownMetadata";
+import { useAmsatStatus } from "./context/amsatContextValue";
 
 const STORAGE_KEY_LOCATION = "astropass_user_location";
 const STORAGE_KEY_SATELLITES = "astropass_custom_satellites";
@@ -171,6 +172,7 @@ export function App() {
 	} | null>(null);
 
 	// 5. Passes State (Configurable prediction window, default 24 hours)
+	const { refreshAmsat } = useAmsatStatus();
 	const [refreshKey, setRefreshKey] = useState(0);
 	const [currentTime, setCurrentTime] = useState(new Date());
 	const [timePeriodHours, setTimePeriodHours] = useState<number>(() => {
@@ -329,9 +331,12 @@ export function App() {
 	const recomputePasses = useCallback(async () => {
 		setIsRefreshing(true);
 		try {
-			const res = await fetch("/api/satellites?refresh=1", { cache: "no-store" });
-			if (res.ok) {
-				const kvSats = (await res.json()) as SatelliteInfo[];
+			const [satRes] = await Promise.all([
+				fetch("/api/satellites?refresh=1", { cache: "no-store" }),
+				refreshAmsat(),
+			]);
+			if (satRes.ok) {
+				const kvSats = (await satRes.json()) as SatelliteInfo[];
 				if (Array.isArray(kvSats) && kvSats.length > 0) {
 					const enrichedKv = kvSats.map(enrichSatelliteMetadata);
 					setSatellites(enrichedKv);
@@ -344,7 +349,7 @@ export function App() {
 			setRefreshKey((k) => k + 1);
 			setTimeout(() => setIsRefreshing(false), 300);
 		}
-	}, []);
+	}, [refreshAmsat]);
 
 	// Live telemetry ticker (every 1 second)
 	const [liveTelemetries, setLiveTelemetries] = useState<Record<string, LiveTelemetry | null>>({});

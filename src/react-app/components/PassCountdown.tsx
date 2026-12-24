@@ -165,6 +165,11 @@ const ActivePassCard: React.FC<ActivePassCardProps> = ({
 				transmissions={transmissions}
 				activeIndex={activeTransIndex}
 				onSelectIndex={(idx, t) => onSelectTransmission(pass.id, idx, t.type)}
+				satellite={{
+					noradId: pass.noradId,
+					name: pass.satelliteName,
+					displayName: pass.satelliteDisplayName,
+				}}
 				className="countdown-transmission-card"
 				frequencyLabel="Downlink Frequency:"
 			/>
@@ -367,6 +372,11 @@ const UpcomingPassCard: React.FC<UpcomingPassCardProps> = ({
 				transmissions={transmissions}
 				activeIndex={activeTransIndex}
 				onSelectIndex={(idx, t) => onSelectTransmission(pass.id, idx, t.type)}
+				satellite={{
+					noradId: pass.noradId,
+					name: pass.satelliteName,
+					displayName: pass.satelliteDisplayName,
+				}}
 				className="countdown-transmission-card"
 				frequencyLabel="Downlink Frequency:"
 			/>

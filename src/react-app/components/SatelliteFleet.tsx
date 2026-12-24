@@ -216,7 +216,10 @@ export const SatelliteFleet: React.FC<SatelliteFleetProps> = ({
 										return (
 											<div className="spec-row transmissions-spec-row">
 												<span className="spec-key">Transmissions & Frequencies:</span>
-												<TransmissionSpecList transmissions={transmissions} />
+												<TransmissionSpecList
+													transmissions={transmissions}
+													satellite={sat}
+												/>
 											</div>
 										);
 									})()}

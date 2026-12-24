@@ -22,7 +22,9 @@ import {
 	formatPredictionPeriod,
 	DEFAULT_MIN_ELEVATION,
 } from "../utils/satelliteTracker";
-import { TransmissionSelectorCard } from "./TransmissionInfo";
+import { TransmissionSelectorCard, AmsatActiveBadge } from "./TransmissionInfo";
+import { useAmsatStatus } from "../context/amsatContextValue";
+import { resolveTransmissionAmsatStatus } from "../utils/amsatStatus";
 import {
 	ALL_SKY_DIRECTIONS,
 	SKY_DIRECTION_INFO,
@@ -66,6 +68,7 @@ export const PassList: React.FC<PassListProps> = ({
 	const [visibleOnly, setVisibleOnly] = useState<boolean>(false);
 	const [timeMode, setTimeMode] = useState<"local" | "utc">("local");
 	const [localTransmissionType, setLocalTransmissionType] = useState<string>("all");
+	const { entries: amsatEntries } = useAmsatStatus();
 
 	// Local overrides per pass card (by transmission index) if user clicks a transmission chip on that specific card
 	const [cardTransmissionOverrides, setCardTransmissionOverrides] = useState<Record<string, number>>({});
@@ -647,6 +650,11 @@ export const PassList: React.FC<PassListProps> = ({
 											transmissions={transmissions}
 											activeIndex={activeTransIndex}
 											onSelectIndex={(idx) => handleSetCardTransmission(pass.id, idx)}
+											satellite={{
+												noradId: pass.noradId,
+												name: pass.satelliteName,
+												displayName: pass.satelliteDisplayName,
+											}}
 											stopPropagation
 										/>
 
@@ -660,6 +668,18 @@ export const PassList: React.FC<PassListProps> = ({
 												<span className="summary-text">
 													{activeTrans ? `${activeTrans.type} • ${activeTrans.frequency}` : "Active pass"}
 												</span>
+												<AmsatActiveBadge
+													status={resolveTransmissionAmsatStatus(
+														{
+															noradId: pass.noradId,
+															name: pass.satelliteName,
+															displayName: pass.satelliteDisplayName,
+														},
+														activeTrans,
+														amsatEntries
+													)}
+													compact
+												/>
 											</div>
 											<button
 												className="radar-view-btn"

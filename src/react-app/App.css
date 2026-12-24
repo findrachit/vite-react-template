@@ -1552,6 +1552,9 @@ body {
 }
 
 .trans-mode-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
 	background: rgba(255, 255, 255, 0.05);
 	border: 1px solid rgba(255, 255, 255, 0.1);
 	color: var(--text-muted);
@@ -1574,6 +1577,52 @@ body {
 	border-color: rgba(56, 189, 248, 0.5);
 	color: var(--accent-cyan);
 	box-shadow: 0 0 8px rgba(56, 189, 248, 0.2);
+}
+
+.trans-mode-pill.trans-pill-amsat-active {
+	border-color: rgba(16, 185, 129, 0.45);
+}
+
+.trans-mode-pill.active.trans-pill-amsat-active {
+	border-color: rgba(56, 189, 248, 0.55);
+}
+
+.amsat-pill-icon {
+	color: #34d399;
+	flex-shrink: 0;
+	filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.55));
+}
+
+.amsat-active-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 7px;
+	border-radius: 9999px;
+	background: rgba(16, 185, 129, 0.15);
+	border: 1px solid rgba(16, 185, 129, 0.45);
+	color: #34d399;
+	font-size: 0.62rem;
+	font-weight: 700;
+	letter-spacing: 0.02em;
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+
+.amsat-active-badge-compact {
+	padding: 1px 6px;
+	font-size: 0.6rem;
+}
+
+.amsat-active-icon {
+	flex-shrink: 0;
+}
+
+.freq-right-tags {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
 }
 
 .freq-band-tag {
