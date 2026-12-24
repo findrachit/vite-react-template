@@ -14,9 +14,9 @@ import {
 	formatDuration,
 	getSatelliteTransmissions,
 	getActiveTransmissionIndex,
-	getTransmissionLabel,
 	formatPredictionPeriod,
 } from "../utils/satelliteTracker";
+import { TransmissionSelectorCard } from "./TransmissionInfo";
 import {
 	formatSkyAccessSummary,
 	getPassPrimaryDirection,
@@ -95,7 +95,6 @@ const ActivePassCard: React.FC<ActivePassCardProps> = ({
 		effectiveTransmissionType,
 		overrideTransIndex
 	);
-	const activeTrans = activeTransIndex >= 0 ? transmissions[activeTransIndex] : undefined;
 	const isEntireSky = !idealPassesSettings || idealPassesSettings.entireSky;
 	const isActiveIdeal = idealPassesSettings ? isPassIdeal(pass, idealPassesSettings) : true;
 	const activePrimaryDir = getPassPrimaryDirection(pass);
@@ -159,35 +158,16 @@ const ActivePassCard: React.FC<ActivePassCardProps> = ({
 						<span className="tel-val text-amber">{pass.maxElevation}°</span>
 					</div>
 				</div>
-
-				{/* Transmission mode & frequency */}
-				<div className="countdown-transmission-banner">
-					<div className="cd-trans-title">
-						<Radio size={13} className="text-cyan" />
-						<span>Downlink Frequency:</span>
-					</div>
-					<span className="cd-freq highlight-cyan">
-						{activeTrans?.frequency || "Unspecified"}
-					</span>
-					<div className="cd-mode-chips">
-						{transmissions.map((t, idx) => (
-							<button
-								key={`${t.type}-${t.frequency}-${idx}`}
-								type="button"
-								className={`cd-mode-chip ${idx === activeTransIndex ? "active" : ""}`}
-								onClick={() => onSelectTransmission(pass.id, idx, t.type)}
-								title={
-									t.description
-										? `${t.type}: ${t.frequency} — ${t.description}`
-										: `${t.type}: ${t.frequency}`
-								}
-							>
-								{getTransmissionLabel(transmissions, idx)}
-							</button>
-						))}
-					</div>
-				</div>
 			</div>
+
+			{/* Transmission mode, frequency, band & description */}
+			<TransmissionSelectorCard
+				transmissions={transmissions}
+				activeIndex={activeTransIndex}
+				onSelectIndex={(idx, t) => onSelectTransmission(pass.id, idx, t.type)}
+				className="countdown-transmission-card"
+				frequencyLabel="Downlink Frequency:"
+			/>
 
 			<div className="pass-footer-bar">
 				<div className="pass-path-summary">
@@ -241,7 +221,6 @@ const UpcomingPassCard: React.FC<UpcomingPassCardProps> = ({
 		effectiveTransmissionType,
 		overrideTransIndex
 	);
-	const activeTrans = activeTransIndex >= 0 ? transmissions[activeTransIndex] : undefined;
 	const isEntireSky = !idealPassesSettings || idealPassesSettings.entireSky;
 	const isIdealNext = idealPassesSettings ? isPassIdeal(pass, idealPassesSettings) : true;
 	const nextPrimaryDir = getPassPrimaryDirection(pass);
@@ -380,36 +359,17 @@ const UpcomingPassCard: React.FC<UpcomingPassCardProps> = ({
 							</div>
 						)}
 					</div>
-
-					{/* Transmission mode & frequency banner */}
-					<div className="countdown-transmission-banner">
-						<div className="cd-trans-title">
-							<Radio size={13} className="text-cyan" />
-							<span>Downlink:</span>
-						</div>
-						<span className="cd-freq highlight-cyan">
-							{activeTrans?.frequency || "Unspecified"}
-						</span>
-						<div className="cd-mode-chips">
-							{transmissions.map((t, idx) => (
-								<button
-									key={`${t.type}-${t.frequency}-${idx}`}
-									type="button"
-									className={`cd-mode-chip ${idx === activeTransIndex ? "active" : ""}`}
-									onClick={() => onSelectTransmission(pass.id, idx, t.type)}
-									title={
-										t.description
-											? `${t.type}: ${t.frequency} — ${t.description}`
-											: `${t.type}: ${t.frequency}`
-									}
-								>
-									{getTransmissionLabel(transmissions, idx)}
-								</button>
-							))}
-						</div>
-					</div>
 				</div>
 			</div>
+
+			{/* Transmission mode, frequency, band & description */}
+			<TransmissionSelectorCard
+				transmissions={transmissions}
+				activeIndex={activeTransIndex}
+				onSelectIndex={(idx, t) => onSelectTransmission(pass.id, idx, t.type)}
+				className="countdown-transmission-card"
+				frequencyLabel="Downlink Frequency:"
+			/>
 
 			<div className="pass-footer-bar">
 				<div className="pass-path-summary">

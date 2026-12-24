@@ -2,6 +2,7 @@ import React, { useRef, useEffect, useState } from "react";
 import { Radar, Play, Pause, Satellite, Radio, Compass } from "lucide-react";
 import type { SatellitePass, LiveTelemetry, SatelliteInfo, IdealPassesSettings } from "../types";
 import { getSatelliteTransmissions } from "../utils/satelliteTracker";
+import { TransmissionSpecList } from "./TransmissionInfo";
 import {
 	isPassIdeal,
 	isPassOverhead,
@@ -481,17 +482,9 @@ export const SkyRadar: React.FC<SkyRadarProps> = ({
 								<div className="radar-transmissions-box">
 									<div className="radar-trans-header">
 										<Radio size={12} className="text-cyan" />
-										<span>Downlink Transmissions:</span>
+										<span>Transmissions & Frequencies:</span>
 									</div>
-									<div className="radar-trans-chips">
-										{transmissions.map((t, idx) => (
-											<div key={`${t.type}-${t.frequency}-${idx}`} className="radar-trans-chip" title={t.description || ""}>
-												<span className="radar-trans-type">{t.type}</span>
-												<span className="radar-trans-freq highlight-cyan">{t.frequency}</span>
-												{t.band && <span className="radar-trans-band">{t.band}</span>}
-											</div>
-										))}
-									</div>
+									<TransmissionSpecList transmissions={transmissions} />
 								</div>
 							);
 						})()}

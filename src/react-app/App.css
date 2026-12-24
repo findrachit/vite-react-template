@@ -1635,6 +1635,7 @@ body {
 	font-weight: 800;
 	color: var(--accent-cyan);
 	letter-spacing: 0.02em;
+	overflow-wrap: anywhere;
 }
 
 .freq-mode-indicator {
@@ -1648,11 +1649,14 @@ body {
 }
 
 .freq-desc-text {
-	font-size: 0.65rem;
+	font-size: 0.68rem;
 	color: var(--text-muted);
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	line-height: 1.35;
+	overflow-wrap: anywhere;
+}
+
+.countdown-transmission-card {
+	margin-bottom: 20px;
 }
 
 .pass-footer-summary {
@@ -1682,68 +1686,6 @@ body {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-/* Countdown Transmission Banner */
-.countdown-transmission-banner {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	background: rgba(5, 10, 25, 0.6);
-	border: 1px solid rgba(56, 189, 248, 0.2);
-	border-radius: 8px;
-	padding: 6px 12px;
-	margin-top: 10px;
-	flex-wrap: wrap;
-}
-
-.cd-trans-title {
-	display: flex;
-	align-items: center;
-	gap: 5px;
-	font-size: 0.7rem;
-	font-weight: 700;
-	color: var(--text-muted);
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-}
-
-.cd-freq {
-	font-family: var(--font-mono);
-	font-size: 0.9rem;
-	font-weight: 800;
-	color: var(--accent-cyan);
-}
-
-.cd-mode-chips {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	margin-left: auto;
-	flex-wrap: wrap;
-}
-
-.cd-mode-chip {
-	background: rgba(255, 255, 255, 0.05);
-	border: 1px solid rgba(255, 255, 255, 0.1);
-	color: var(--text-muted);
-	font-size: 0.65rem;
-	font-weight: 600;
-	padding: 2px 7px;
-	border-radius: 4px;
-	cursor: pointer;
-	transition: all 0.2s;
-}
-
-.cd-mode-chip:hover {
-	color: #fff;
-	background: rgba(255, 255, 255, 0.12);
-}
-
-.cd-mode-chip.active {
-	background: rgba(56, 189, 248, 0.2);
-	border-color: rgba(56, 189, 248, 0.4);
-	color: var(--accent-cyan);
 }
 
 /* Fleet Transmissions List */
@@ -1791,6 +1733,7 @@ body {
 	display: flex;
 	align-items: center;
 	gap: 4px;
+	overflow-wrap: anywhere;
 }
 
 .spec-band-pill {
@@ -1807,6 +1750,8 @@ body {
 .spec-desc-text {
 	font-size: 0.68rem;
 	color: var(--text-muted);
+	line-height: 1.35;
+	overflow-wrap: anywhere;
 }
 
 /* Radar Transmissions Box */
@@ -1831,48 +1776,6 @@ body {
 	color: var(--text-muted);
 	text-transform: uppercase;
 	letter-spacing: 0.04em;
-}
-
-.radar-trans-chips {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	min-width: 0;
-}
-
-.radar-trans-chip {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	flex-wrap: wrap;
-	gap: 8px;
-	background: rgba(255, 255, 255, 0.03);
-	border: 1px solid rgba(255, 255, 255, 0.06);
-	border-radius: 6px;
-	padding: 4px 8px;
-	font-size: 0.72rem;
-	min-width: 0;
-}
-
-.radar-trans-type {
-	font-weight: 600;
-	color: var(--text-main);
-}
-
-.radar-trans-freq {
-	font-family: var(--font-mono);
-	font-weight: 700;
-	margin-left: auto;
-}
-
-.radar-trans-band {
-	font-size: 0.6rem;
-	font-weight: 700;
-	background: rgba(168, 85, 247, 0.15);
-	color: #c084fc;
-	border: 1px solid rgba(168, 85, 247, 0.3);
-	padding: 1px 5px;
-	border-radius: 4px;
 }
 
 /* Radar Layout */

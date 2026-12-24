@@ -18,11 +18,11 @@ import {
 	getSatelliteTransmissions,
 	matchesTransmissionType,
 	getActiveTransmissionIndex,
-	getTransmissionLabel,
 	TIME_PERIOD_OPTIONS,
 	formatPredictionPeriod,
 	DEFAULT_MIN_ELEVATION,
 } from "../utils/satelliteTracker";
+import { TransmissionSelectorCard } from "./TransmissionInfo";
 import {
 	ALL_SKY_DIRECTIONS,
 	SKY_DIRECTION_INFO,
@@ -643,60 +643,12 @@ export const PassList: React.FC<PassListProps> = ({
 										</div>
 
 										{/* Transmission Mode & Corresponding Frequency Section */}
-										<div className="pass-transmission-card">
-											<div className="transmission-mode-header">
-												<div className="mode-title-group">
-													<span className="mode-label">Mode:</span>
-													<div className="trans-pill-group">
-														{transmissions.map((t, idx) => {
-															const isActive = idx === activeTransIndex;
-															const label = getTransmissionLabel(transmissions, idx);
-															return (
-																<button
-																	key={`${t.type}-${t.frequency}-${idx}`}
-																	type="button"
-																	className={`trans-mode-pill ${isActive ? "active" : ""}`}
-																	onClick={(e) => {
-																		e.stopPropagation();
-																		handleSetCardTransmission(pass.id, idx);
-																	}}
-																	title={
-																		t.description
-																			? `Switch to ${t.type} (${t.frequency}) — ${t.description}`
-																			: `Switch to ${t.type} (${t.frequency})`
-																	}
-																>
-																	{label}
-																</button>
-															);
-														})}
-													</div>
-												</div>
-
-												{activeTrans?.band && (
-													<span className="freq-band-tag">{activeTrans.band}</span>
-												)}
-											</div>
-
-											{/* Frequency Display */}
-											<div className="frequency-hero-display">
-												<div className="freq-main-row">
-													<div className="freq-left">
-														<Radio size={14} className="text-cyan freq-icon-pulse" />
-														<span className="freq-caption">Frequency:</span>
-														<span className="freq-val highlight-cyan">
-															{activeTrans?.frequency || "Unspecified"}
-														</span>
-													</div>
-													<span className="freq-mode-indicator">{activeTrans?.type}</span>
-												</div>
-												{activeTrans?.description && (
-													<div className="freq-desc-text" title={activeTrans.description}>
-														{activeTrans.description}
-													</div>
-												)}
-											</div>
-										</div>
+										<TransmissionSelectorCard
+											transmissions={transmissions}
+											activeIndex={activeTransIndex}
+											onSelectIndex={(idx) => handleSetCardTransmission(pass.id, idx)}
+											stopPropagation
+										/>
 
 										{/* Card Footer: Summary and Radar Action */}
 										<div className="pass-card-footer">
