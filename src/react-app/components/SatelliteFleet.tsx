@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import {
 	Satellite,
-	Radio,
 	ChevronDown,
 	ChevronUp,
 	Plus,
@@ -12,6 +11,7 @@ import {
 } from "lucide-react";
 import type { SatelliteInfo, LiveTelemetry, ObserverLocation } from "../types";
 import { getSatelliteTransmissions } from "../utils/satelliteTracker";
+import { TransmissionSpecList } from "./TransmissionInfo";
 
 interface SatelliteFleetProps {
 	satellites: SatelliteInfo[];
@@ -216,23 +216,7 @@ export const SatelliteFleet: React.FC<SatelliteFleetProps> = ({
 										return (
 											<div className="spec-row transmissions-spec-row">
 												<span className="spec-key">Transmissions & Frequencies:</span>
-												<div className="transmissions-spec-list">
-													{transmissions.map((t, idx) => (
-														<div key={`${t.type}-${t.frequency}-${idx}`} className="transmission-spec-item">
-															<div className="spec-item-header">
-																<span className="spec-type-tag">{t.type}</span>
-																<span className="spec-freq-val highlight-cyan">
-																	<Radio size={11} className="inline-icon" />
-																	{t.frequency}
-																</span>
-																{t.band && <span className="spec-band-pill">{t.band}</span>}
-															</div>
-															{t.description && (
-																<div className="spec-desc-text">{t.description}</div>
-															)}
-														</div>
-													))}
-												</div>
+												<TransmissionSpecList transmissions={transmissions} />
 											</div>
 										);
 									})()}
