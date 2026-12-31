@@ -11,6 +11,7 @@ import {
 	SlidersHorizontal,
 	RotateCcw,
 	Building2,
+	Activity,
 } from "lucide-react";
 import type { SatellitePass, SatelliteInfo, IdealPassesSettings, SkyDirection } from "../types";
 import {
@@ -24,7 +25,7 @@ import {
 } from "../utils/satelliteTracker";
 import { TransmissionSelectorCard, AmsatActiveBadge } from "./TransmissionInfo";
 import { useAmsatStatus } from "../context/amsatContextValue";
-import { resolveTransmissionAmsatStatus } from "../utils/amsatStatus";
+import { resolveTransmissionAmsatStatus, getSatelliteAmsatActiveSummary } from "../utils/amsatStatus";
 import {
 	ALL_SKY_DIRECTIONS,
 	SKY_DIRECTION_INFO,
@@ -66,9 +67,10 @@ export const PassList: React.FC<PassListProps> = ({
 	const [selectedSatelliteId, setSelectedSatelliteId] = useState<string>("all");
 	const [minElevationFilter, setMinElevationFilter] = useState<number>(DEFAULT_MIN_ELEVATION);
 	const [visibleOnly, setVisibleOnly] = useState<boolean>(false);
+	const [activeTransmittingOnly, setActiveTransmittingOnly] = useState<boolean>(false);
 	const [timeMode, setTimeMode] = useState<"local" | "utc">("local");
 	const [localTransmissionType, setLocalTransmissionType] = useState<string>("all");
-	const { entries: amsatEntries } = useAmsatStatus();
+	const { entries: amsatEntries, isLoading: isAmsatLoading } = useAmsatStatus();
 
 	// Local overrides per pass card (by transmission index) if user clicks a transmission chip on that specific card
 	const [cardTransmissionOverrides, setCardTransmissionOverrides] = useState<Record<string, number>>({});
@@ -109,6 +111,49 @@ export const PassList: React.FC<PassListProps> = ({
 			return a.localeCompare(b);
 		});
 	}, [satellites]);
+
+	// Identify satellites with at least one transmitter reported active on AMSAT (last 48h)
+	const activeTransmittingSatIds = useMemo(() => {
+		const activeIds = new Set<string>();
+		if (amsatEntries.length === 0) return activeIds;
+
+		const checkedSatIds = new Set<string>();
+		for (const sat of satellites) {
+			checkedSatIds.add(sat.id);
+			const summary = getSatelliteAmsatActiveSummary(
+				{ noradId: sat.noradId, name: sat.name, displayName: sat.displayName },
+				getSatelliteTransmissions(sat),
+				amsatEntries
+			);
+			if (summary.activeCount > 0) {
+				activeIds.add(sat.id);
+			}
+		}
+
+		for (const pass of passes) {
+			if (checkedSatIds.has(pass.satelliteId)) continue;
+			checkedSatIds.add(pass.satelliteId);
+			const summary = getSatelliteAmsatActiveSummary(
+				{
+					noradId: pass.noradId,
+					name: pass.satelliteName,
+					displayName: pass.satelliteDisplayName,
+				},
+				getSatelliteTransmissions(pass),
+				amsatEntries
+			);
+			if (summary.activeCount > 0) {
+				activeIds.add(pass.satelliteId);
+			}
+		}
+
+		return activeIds;
+	}, [satellites, passes, amsatEntries]);
+
+	const activeTransmittingPassCount = useMemo(
+		() => passes.filter((p) => activeTransmittingSatIds.has(p.satelliteId)).length,
+		[passes, activeTransmittingSatIds]
+	);
 
 	const isEntireSkyActive =
 		idealPassesSettings.entireSky ||
@@ -172,6 +217,9 @@ export const PassList: React.FC<PassListProps> = ({
 		if (visibleOnly && pass.visibility !== "visible") {
 			return false;
 		}
+		if (activeTransmittingOnly && !activeTransmittingSatIds.has(pass.satelliteId)) {
+			return false;
+		}
 		if (selectedTransmission !== "all") {
 			const passTrans = getSatelliteTransmissions(pass);
 			if (!matchesTransmissionType(passTrans, selectedTransmission)) {
@@ -222,6 +270,7 @@ export const PassList: React.FC<PassListProps> = ({
 		setSelectedSatelliteId("all");
 		setMinElevationFilter(DEFAULT_MIN_ELEVATION);
 		setVisibleOnly(false);
+		setActiveTransmittingOnly(false);
 		handleSelectTransmission("all");
 		setCardTransmissionOverrides({});
 		onSaveIdealPassesSettings?.({ ...DEFAULT_IDEAL_PASSES_SETTINGS });
@@ -323,11 +372,30 @@ export const PassList: React.FC<PassListProps> = ({
 
 						{/* Visible only toggle */}
 						<button
+							type="button"
 							className={`toggle-btn ${visibleOnly ? "active" : ""}`}
 							onClick={() => setVisibleOnly(!visibleOnly)}
+							aria-pressed={visibleOnly}
 						>
 							<Sparkles size={14} className={visibleOnly ? "text-emerald" : ""} />
 							<span>Naked-Eye Visible Only</span>
+						</button>
+
+						{/* Actively transmitting satellite toggle */}
+						<button
+							type="button"
+							className={`toggle-btn ${activeTransmittingOnly ? "active" : ""}`}
+							onClick={() => setActiveTransmittingOnly(!activeTransmittingOnly)}
+							aria-pressed={activeTransmittingOnly}
+							title="Filter to passes for satellites actively transmitting on at least one transmitter (AMSAT 48h reports)"
+						>
+							<Activity size={14} className={activeTransmittingOnly ? "text-emerald" : ""} />
+							<span>Actively Transmitting Only</span>
+							<span className="filter-count-badge">
+								{isAmsatLoading && amsatEntries.length === 0
+									? "(...)"
+									: `(${activeTransmittingPassCount})`}
+							</span>
 						</button>
 
 						{/* Local vs UTC time toggle */}
@@ -471,6 +539,11 @@ export const PassList: React.FC<PassListProps> = ({
 			{/* Pass count status */}
 			<div className="pass-count-summary">
 				Showing <strong>{filteredPasses.length}</strong> {isEntireSkyActive ? "satellite passes" : "ideal passes"}
+				{activeTransmittingOnly && (
+					<span>
+						{" "}from <strong>actively transmitting</strong> satellites
+					</span>
+				)}
 				{selectedTransmission !== "all" && (
 					<span>
 						{" "}for <strong>{selectedTransmission}</strong>
@@ -493,7 +566,13 @@ export const PassList: React.FC<PassListProps> = ({
 					<Satellite className="empty-icon" size={28} />
 					<div className="empty-title">No passes match current filters</div>
 					<div className="empty-subtitle">
-						{!isEntireSkyActive
+						{activeTransmittingOnly && isAmsatLoading && amsatEntries.length === 0
+							? "Loading recent AMSAT transmitter activity reports..."
+							: activeTransmittingOnly && amsatEntries.length === 0
+							? `AMSAT transmitter activity data is currently unavailable. Try disabling "Actively Transmitting Only" or resetting all filters.`
+							: activeTransmittingOnly
+							? `No passes found for satellites actively transmitting on one of their transmitters under current filters. Try disabling "Actively Transmitting Only" or adjusting other filters.`
+							: !isEntireSkyActive
 							? `No passes found matching your sky access (${formatSkyAccessSummary(idealPassesSettings)}). Try selecting additional sky directions or resetting to Entire Sky.`
 							: selectedTransmission !== "all"
 							? `No passes found supporting ${selectedTransmission} under current filters. Try selecting "All Modes" or lowering the minimum elevation.`
@@ -523,12 +602,43 @@ export const PassList: React.FC<PassListProps> = ({
 								// Determine active transmission for this pass card by index:
 								// 1. Specific card override index if clicked by user
 								// 2. Or matching transmission if global filter is active
-								// 3. Or first transmission in list
-								const activeTransIndex = getActiveTransmissionIndex(
+								// 3. Or first AMSAT-active transmission when "Actively Transmitting Only" is enabled
+								// 4. Or first transmission in list
+								const satIdentity = {
+									noradId: pass.noradId,
+									name: pass.satelliteName,
+									displayName: pass.satelliteDisplayName,
+								};
+								let activeTransIndex = getActiveTransmissionIndex(
 									transmissions,
 									selectedTransmission,
 									cardTransmissionOverrides[pass.id]
 								);
+								if (
+									activeTransmittingOnly &&
+									selectedTransmission === "all" &&
+									cardTransmissionOverrides[pass.id] === undefined &&
+									activeTransIndex >= 0
+								) {
+									const currentStatus = resolveTransmissionAmsatStatus(
+										satIdentity,
+										transmissions[activeTransIndex],
+										amsatEntries
+									);
+									if (!currentStatus?.isActive) {
+										const firstActiveIdx = transmissions.findIndex(
+											(t) =>
+												resolveTransmissionAmsatStatus(
+													satIdentity,
+													t,
+													amsatEntries
+												)?.isActive
+										);
+										if (firstActiveIdx !== -1) {
+											activeTransIndex = firstActiveIdx;
+										}
+									}
+								}
 								const activeTrans = activeTransIndex >= 0 ? transmissions[activeTransIndex] : undefined;
 
 								const isIdeal = isPassIdeal(pass, idealPassesSettings);
@@ -650,11 +760,7 @@ export const PassList: React.FC<PassListProps> = ({
 											transmissions={transmissions}
 											activeIndex={activeTransIndex}
 											onSelectIndex={(idx) => handleSetCardTransmission(pass.id, idx)}
-											satellite={{
-												noradId: pass.noradId,
-												name: pass.satelliteName,
-												displayName: pass.satelliteDisplayName,
-											}}
+											satellite={satIdentity}
 											stopPropagation
 										/>
 
@@ -670,11 +776,7 @@ export const PassList: React.FC<PassListProps> = ({
 												</span>
 												<AmsatActiveBadge
 													status={resolveTransmissionAmsatStatus(
-														{
-															noradId: pass.noradId,
-															name: pass.satelliteName,
-															displayName: pass.satelliteDisplayName,
-														},
+														satIdentity,
 														activeTrans,
 														amsatEntries
 													)}
